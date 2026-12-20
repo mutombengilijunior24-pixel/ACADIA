@@ -69,7 +69,7 @@ export function detectFormat(fileName: string, bytes: Uint8Array): { ok: true; f
   };
 }
 
-function decodeText(
+export function decodeText(
   bytes: Uint8Array,
   forced?: "utf-8" | "windows-1252",
 ): { ok: true; text: string; encoding: "utf-8" | "windows-1252"; hadBom: boolean; detected: boolean } | { ok: false; issue: ImportIssue } {

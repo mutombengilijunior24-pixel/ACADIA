@@ -78,6 +78,8 @@ const DEFAULT_COMPLEXITY_BY_OPERATION: Record<AIOperation, AIComplexity> = {
   // la rédaction d'une journée ou du rapport demande un français soigné.
   STAGE_TRANSCRIPTION: "ECONOMY",
   STAGE_JOURNAL: "STANDARD",
+  // Un chiffre mal lu fausse toute l'analyse : jamais le niveau économique.
+  FINANCE_STATEMENT_READING: "STANDARD",
   OTHER: "STANDARD",
 };
 

@@ -45,6 +45,9 @@ export const AI_OPERATIONS = [
   // journée et des parties du rapport (lib/ai/openai/StageJournalAI.ts).
   "STAGE_TRANSCRIPTION",
   "STAGE_JOURNAL",
+  // Gestion financière — lecture d'un PDF ou d'une photo d'états financiers
+  // (lib/ai/openai/StatementReadingAI.ts) : l'IA recopie, l'étudiant vérifie.
+  "FINANCE_STATEMENT_READING",
   // Research Writing Engine (mission dédiée) — génération de prose
   // pour introduction/problématique/méthodologie/cadre théorique
   // (lib/ai/openai/ResearchWritingAI.ts). Discussion/conclusion/

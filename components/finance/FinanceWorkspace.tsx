@@ -1,8 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
 
+import { AccessGate } from "@/components/billing/AccessGate";
+import { SubjectLockNotice, useSubjectLock } from "@/components/billing/SubjectLock";
+import { useAccess } from "@/components/billing/useAccess";
+import { PriceNote } from "@/components/billing/PriceNote";
 import { buttonClass, Notice } from "@/components/data/ui";
 import { FramingStep } from "@/components/journey/ChainViews";
 import { DomainStep } from "@/components/journey/OrchestrationViews";
@@ -64,6 +68,9 @@ export interface SavedFinanceSession {
 }
 
 type Field = { domain: DomainId | null; specialty: SpecialtyId | null; secondary: SpecialtyId[] };
+
+/** Chiffres exacts de l'entreprise fictive : un seul montant modifié et ce n'est plus la démonstration. */
+const DEMO_STATEMENTS_KEY = statementsKey(demoDossier());
 
 /** Sujet enregistré (ou transmis par le parcours général), revalidé avant usage. */
 function savedResearch(raw: unknown): ResearchUnderstandingInput | null {
@@ -151,6 +158,19 @@ export default function FinanceWorkspace({ sessionId, initial, handoff = null }:
   const isDemo = source === "demo" || provenance?.kind === "fictifs";
   const exercises = sortedExercises(dossier.exercises);
 
+  // Accès payant : la préparation (et la démonstration) est libre ; le raisonnement et le chapitre suivent l'accord du serveur.
+  const [saved, setSaved] = useState<{ id: string | null; tick: number }>({ id: sessionId, tick: 0 });
+  const gated = active === "reasoning" || active === "report";
+  const demoData = key === DEMO_STATEMENTS_KEY;
+  const access = useAccess("INTERPRETATION", saved.id ? `journey:${saved.id}` : null, true, gated ? String(saved.tick) : "");
+  const granted = demoData || access.state?.granted === true;
+  const lock = useSubjectLock(access.state, research?.title ?? null);
+  const [lockRevision, setLockRevision] = useState(0);
+  const onSaved = useCallback((id: string) => setSaved((s) => ({ id, tick: s.tick + 1 })), []);
+  const analyzeResearch = (input: ResearchUnderstandingInput) => {
+    if (lock.accept(input.title)) setResearch(input);
+  };
+
   // Toute modification d'un chiffre retire l'attestation : elle porte sur les chiffres vérifiés.
   const changeDossier = (next: FinanceDossier) => {
     setDossier(next);
@@ -189,7 +209,7 @@ export default function FinanceWorkspace({ sessionId, initial, handoff = null }:
     progress: journey.stages.filter((s) => s.state === "done").length,
     verdicts: [
       ...(diagnosis && review === "validated" ? [{ label: "État de l'entreprise", verdict: diagnosis.headline.slice(0, 80) }] : []),
-      ...(criteriaState === "confirmed" ? reasoning.readings.filter((r) => r.verdict !== "not_examined").slice(0, 8).map((r) => ({ label: r.title, verdict: r.verdictLabel.slice(0, 80) })) : []),
+      ...(granted && criteriaState === "confirmed" ? reasoning.readings.filter((r) => r.verdict !== "not_examined").slice(0, 8).map((r) => ({ label: r.title, verdict: r.verdictLabel.slice(0, 80) })) : []),
     ],
     dataFile: null,
     detail: dossier.company.name ? `${dossier.company.name}${exercises.length ? ` · ${exercises[0].label}${exercises.length > 1 ? `–${exercises.at(-1)!.label}` : ""}` : ""}` : null,
@@ -204,6 +224,7 @@ export default function FinanceWorkspace({ sessionId, initial, handoff = null }:
     summary,
     enabled: fieldConfirmed,
     paused: false,
+    onSaved,
   });
 
   const reportInput: FinanceReportInput = { dossier, computation, diagnosis, reflexes, results, reasoning, chapter, checks, provenance, acceptedGaps, title: research?.title || `Analyse financière — ${dossier.company.name}`, mainQuestion: research?.mainQuestion ?? "", isDemo };
@@ -297,7 +318,17 @@ export default function FinanceWorkspace({ sessionId, initial, handoff = null }:
         {active === "source" ? (
           <SourceStep
             source={source}
-            hasValues={Object.values(dossier.values).some((v) => Object.keys(v).length > 0)}
+            dossier={dossier}
+            isDemo={isDemo}
+            onImport={(next) => {
+              setSource("file");
+              changeDossier(next);
+              // Nouveaux chiffres : la provenance et l'attestation de vérification sont à refaire.
+              if (isDemo) setProvenance(null);
+              setAttested(false);
+              setAcceptedGaps({});
+              setView("review");
+            }}
             onChoose={(next) => {
               setSource(next);
               if (next === "demo") {
@@ -355,13 +386,25 @@ export default function FinanceWorkspace({ sessionId, initial, handoff = null }:
         ) : null}
 
         {active === "research" ? (
+          <SubjectLockNotice
+            state={access.state}
+            lock={lock}
+            currentTitle={research?.title ?? null}
+            onApply={(title) => {
+              setResearch((r) => (r ? { ...r, title } : r));
+              setLockRevision((n) => n + 1);
+            }}
+          />
+        ) : null}
+        {active === "research" ? (
           <FinanceResearchStep
+            key={lockRevision}
             report={report}
             analyzed={research}
             company={company}
             from={exercisesSorted[0]?.label ?? ""}
             to={exercisesSorted.at(-1)?.label ?? ""}
-            onAnalyze={(input) => setResearch(input)}
+            onAnalyze={analyzeResearch}
             onContinue={() => setView("framing")}
           />
         ) : null}
@@ -406,6 +449,7 @@ export default function FinanceWorkspace({ sessionId, initial, handoff = null }:
           />
         ) : null}
 
+        {active === "criteria" && !demoData ? <PriceNote state={access.state} /> : null}
         {active === "criteria" ? (
           <CriteriaStep
             links={links}
@@ -429,7 +473,9 @@ export default function FinanceWorkspace({ sessionId, initial, handoff = null }:
           />
         ) : null}
 
-        {active === "reasoning" ? (
+        {gated && !granted ? <AccessGate access={access}>{null}</AccessGate> : null}
+
+        {active === "reasoning" && granted ? (
           <ReasoningView
             reasoning={reasoning}
             results={results}
@@ -444,7 +490,7 @@ export default function FinanceWorkspace({ sessionId, initial, handoff = null }:
           />
         ) : null}
 
-        {active === "report" ? (
+        {active === "report" && granted ? (
           <ChapterView
             chapter={chapter}
             decisions={chapterDecisions}
