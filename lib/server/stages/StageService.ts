@@ -222,6 +222,8 @@ export async function declarePayment(userId: string, id: string, input: PaymentD
   if (!options.length) throw new StageError("invalid_input", "Choisissez au moins une option.");
   const account = (await getMomoAccounts()).find((m) => m.active && normalizeMsisdn(m.number) === normalizeMsisdn(input.account));
   if (!account) throw new StageError("invalid_input", "Ce numéro de MNJ n'est pas (ou plus) proposé : choisissez un numéro affiché.");
+  // Le même SMS ne peut pas payer un travail ACADIA ET un stage.
+  if (await prisma.payment.findUnique({ where: { transactionId: input.transactionId }, select: { id: true } })) throw new StageError("invalid_input", "Ce numéro de transaction a déjà servi pour un autre paiement. Vérifiez-le dans votre SMS ou contactez MNJ.");
   try {
     await prisma.stageApplication.update({
       where: { id },

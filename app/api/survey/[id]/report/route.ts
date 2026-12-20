@@ -14,6 +14,7 @@
 // interprétation transmise, le rapport reste strictement factuel.
 // ============================================================
 
+import { paymentRequired } from "@/lib/server/billing/AccessService";
 import { getSessionUser, unauthorized, forbidden, notFound } from "@/lib/supervision/apiAuth";
 import { getSurveyById } from "@/lib/server/survey/SurveyStore";
 import { computeSurveyStatsBundle } from "@/lib/server/survey/SurveyStatsService";
@@ -90,6 +91,11 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   }
 
   const mode: "export" | "report" = body.mode === "report" ? "report" : "export";
+  // L'export des chiffres fait partie du questionnaire ; le rapport rédigé et l'interprétation, non.
+  if (mode === "report" || body.interpretation) {
+    const locked = await paymentRequired(user, "INTERPRETATION", { kind: "survey", id }, "Le rapport complet fait partie de l'interprétation de vos données.");
+    if (locked) return locked;
+  }
   const ageRange = body.filters?.ageBucket ? AGE_BUCKETS.find((b) => b.key === body.filters!.ageBucket) : undefined;
   const filtersDescription = describeFiltersFromBody(body.filters, survey.categories);
 

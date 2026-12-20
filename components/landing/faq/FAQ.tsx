@@ -1,5 +1,6 @@
 import { faq } from "../../../data/faq";
 import FAQItem from "./FAQItem";
+import { PriceAnswer } from "../Pricing";
 import Reveal from "../Reveal";
 
 export default function FAQ() {
@@ -36,7 +37,7 @@ export default function FAQ() {
             <Reveal key={item.question} delayMs={(index % 6) * 60}>
               <FAQItem
                 question={item.question}
-                answer={item.answer}
+                answer={"id" in item ? <PriceAnswer whenFree={item.answer} /> : item.answer}
               />
             </Reveal>
           ))}

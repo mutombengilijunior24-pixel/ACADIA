@@ -2,6 +2,7 @@
 // ACADIA — SURVEY : LISTE / CRÉATION
 // ============================================================
 
+import { aiQuotaReached, recordAiCreation } from "@/lib/server/billing/AccessService";
 import { getSessionUser, unauthorized } from "@/lib/supervision/apiAuth";
 import { listSurveysByOwner, createSurvey } from "@/lib/server/survey/SurveyStore";
 import { generateSurveyStructure, generateSurveyDescription, slugify, type SurveyBriefInput } from "@/lib/core/survey/SurveyGenerationEngine";
@@ -85,6 +86,10 @@ export async function POST(request: Request) {
     return Response.json({ error: "Le titre de l'enquête est requis." }, { status: 400 });
   }
 
+  // Chaque création avec l'IA a un coût : nombre offert limité (coller ou écrire reste illimité).
+  const quota = await aiQuotaReached(user);
+  if (quota) return quota;
+
   // Le bloc de profil est déterministe ; le bloc de contenu est produit
   // par le moteur méthodologique IA (lib/ai/openai/SurveyQuestionnaireAI.ts).
   // Toujours modifiable ensuite avant publication. Un contrôle qualité
@@ -120,6 +125,7 @@ export async function POST(request: Request) {
     questions: qualityControl.questions,
   });
 
+  await recordAiCreation(user.id, survey.id);
   await logAudit({ actorId: user.id, action: "SURVEY_CREATED", entityType: "Survey", entityId: survey.id });
 
   return Response.json({ survey, warnings: qualityControl.warnings }, { status: 201 });

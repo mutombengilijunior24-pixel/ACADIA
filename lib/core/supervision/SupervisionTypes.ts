@@ -306,7 +306,11 @@ export type NotificationType =
   // Mission 9 — Correction automatique à la soumission : notifie
   // l'enseignant qu'une copie vient d'être corrigée automatiquement
   // (déterministe et/ou IA) et attend sa décision.
-  | "grading_ready";
+  | "grading_ready"
+  // Paiements et demandes à l'équipe (lib/server/billing/AccessService.ts).
+  | "payment_confirmed"
+  | "payment_rejected"
+  | "request_answered";
 
 export interface Notification {
   id: string;

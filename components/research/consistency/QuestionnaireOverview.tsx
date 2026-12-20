@@ -463,6 +463,11 @@ function PublishQuestionnaireSection({ projectId }: { projectId: string }) {
     try {
       const res = await fetch(`/api/research/${projectId}/questionnaire/publish`, { method: "POST" });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 402 && data.surveyId) {
+        // Enquête préparée : sa page affiche le prix et le paiement.
+        window.location.assign(`/dashboard/survey/${data.surveyId}`);
+        return;
+      }
       if (!res.ok) {
         setError(data.error ?? "ACADIA n'a pas pu publier ce questionnaire pour le moment.");
         return;

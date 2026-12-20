@@ -1,8 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
 
+import { AccessGate } from "@/components/billing/AccessGate";
+import { SubjectLockNotice, useSubjectLock } from "@/components/billing/SubjectLock";
+import { useAccess } from "@/components/billing/useAccess";
+import { PriceNote } from "@/components/billing/PriceNote";
 import { buttonClass, Notice } from "@/components/data/ui";
 import { FramingStep } from "@/components/journey/ChainViews";
 import { DomainStep } from "@/components/journey/OrchestrationViews";
@@ -16,6 +20,7 @@ import {
   buildDefenseKit,
   buildModels,
   DEMO_NOTICE,
+  demoDataset,
   ECON_SNAPSHOT_VERSION,
   ECON_STAGES,
   ECON_STEP_LABELS,
@@ -63,6 +68,8 @@ function savedResearch(raw: unknown): ResearchUnderstandingInput | null {
 }
 
 const triState = (saved: string | null, current: string) => (saved ? (saved === current ? "confirmed" : "stale") : "none") as "none" | "confirmed" | "stale";
+/** Séries exactes de l'économie fictive : une seule valeur modifiée et ce n'est plus la démonstration. */
+const DEMO_DATASET_KEY = hashKey(demoDataset());
 const DEFAULT_SETTINGS: ModelSettings = { transform: "niveau", controls: [] };
 
 /**
@@ -137,6 +144,19 @@ export default function EconometricsWorkspace({ sessionId, initial, handoff = nu
   const first = dataset.periods[0];
   const last = dataset.periods.at(-1);
 
+  // Accès payant : la préparation (et la démonstration) est libre ; le raisonnement et le chapitre suivent l'accord du serveur.
+  const [saved, setSaved] = useState<{ id: string | null; tick: number }>({ id: sessionId, tick: 0 });
+  const gated = active === "reasoning" || active === "report";
+  const demoData = datasetKey === DEMO_DATASET_KEY;
+  const access = useAccess("INTERPRETATION", saved.id ? `journey:${saved.id}` : null, true, gated ? String(saved.tick) : "");
+  const granted = demoData || access.state?.granted === true;
+  const lock = useSubjectLock(access.state, research?.title ?? null);
+  const [lockRevision, setLockRevision] = useState(0);
+  const onSaved = useCallback((id: string) => setSaved((s) => ({ id, tick: s.tick + 1 })), []);
+  const analyzeResearch = (input: ResearchUnderstandingInput) => {
+    if (lock.accept(input.title)) setResearch(input);
+  };
+
   const snapshot: EconSnapshot = useMemo(
     () => ({
       engine: "econometrie",
@@ -162,7 +182,7 @@ export default function EconometricsWorkspace({ sessionId, initial, handoff = nu
   const summary: SessionSummary = {
     stageLabel: activeStage.label,
     progress: journey.stages.filter((s) => s.state === "done").length,
-    verdicts: modelState === "confirmed" ? results.filter((r) => r.verdict !== "not_examined").slice(0, 8).map((r, i) => ({ label: `H${i + 1}. ${r.hypothesis ?? r.statement}`.slice(0, 80), verdict: r.verdictLabel.slice(0, 80) })) : [],
+    verdicts: granted && modelState === "confirmed" ? results.filter((r) => r.verdict !== "not_examined").slice(0, 8).map((r, i) => ({ label: `H${i + 1}. ${r.hypothesis ?? r.statement}`.slice(0, 80), verdict: r.verdictLabel.slice(0, 80) })) : [],
     dataFile: null,
     detail: dataset.periods.length ? `${dataset.economy || "Économie à préciser"} · ${first}–${last} · ${dataset.series.length} série(s)${isDemo ? " · FICTIF" : ""}` : null,
   };
@@ -176,6 +196,7 @@ export default function EconometricsWorkspace({ sessionId, initial, handoff = nu
     summary,
     enabled: fieldConfirmed,
     paused: false,
+    onSaved,
   });
 
   const reportInput: EconReportInput = { dataset, models, analyses, results, chapter, title: research?.title || `Analyse économétrique — ${dataset.economy || "économie étudiée"}`, mainQuestion: research?.mainQuestion ?? "" };
@@ -308,7 +329,18 @@ export default function EconometricsWorkspace({ sessionId, initial, handoff = nu
           />
         ) : null}
 
-        {active === "research" ? <EconResearchStep report={report} analyzed={research} dataset={dataset} onAnalyze={(input) => setResearch(input)} onContinue={() => setView("framing")} /> : null}
+        {active === "research" ? (
+          <SubjectLockNotice
+            state={access.state}
+            lock={lock}
+            currentTitle={research?.title ?? null}
+            onApply={(title) => {
+              setResearch((r) => (r ? { ...r, title } : r));
+              setLockRevision((n) => n + 1);
+            }}
+          />
+        ) : null}
+        {active === "research" ? <EconResearchStep key={lockRevision} report={report} analyzed={research} dataset={dataset} onAnalyze={analyzeResearch} onContinue={() => setView("framing")} /> : null}
 
         {active === "framing" && chain ? (
           <FramingStep
@@ -327,6 +359,7 @@ export default function EconometricsWorkspace({ sessionId, initial, handoff = nu
           />
         ) : null}
 
+        {active === "model" && !demoData ? <PriceNote state={access.state} /> : null}
         {active === "model" ? (
           <ModelStep
             dataset={dataset}
@@ -345,7 +378,9 @@ export default function EconometricsWorkspace({ sessionId, initial, handoff = nu
           />
         ) : null}
 
-        {active === "reasoning" ? (
+        {gated && !granted ? <AccessGate access={access}>{null}</AccessGate> : null}
+
+        {active === "reasoning" && granted ? (
           <ReasoningView
             dataset={dataset}
             models={models}
@@ -367,7 +402,7 @@ export default function EconometricsWorkspace({ sessionId, initial, handoff = nu
           />
         ) : null}
 
-        {active === "report" ? <ChapterView chapter={chapter} defense={defense} report={reportInput} done={reportState === "confirmed"} stale={reportState === "stale"} onDone={() => setChapterKey(modelKey)} fileBase={`acadia-analyse-econometrique${isDemo ? "-FICTIF" : ""}`} /> : null}
+        {active === "report" && granted ? <ChapterView chapter={chapter} defense={defense} report={reportInput} done={reportState === "confirmed"} stale={reportState === "stale"} onDone={() => setChapterKey(modelKey)} fileBase={`acadia-analyse-econometrique${isDemo ? "-FICTIF" : ""}`} /> : null}
       </section>
     </div>
   );

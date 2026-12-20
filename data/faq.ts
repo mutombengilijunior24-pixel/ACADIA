@@ -36,9 +36,10 @@ export const faq = [
   },
 
   {
+    // Réponse affichée selon les réglages de la console (voir PriceAnswer) : celle-ci vaut tant que le paiement est éteint.
+    id: "prix",
     question: "Dois-je payer pour utiliser ACADIA ?",
-    answer:
-      "En version bêta, ACADIA est accessible sans paiement. Un modèle de tarification est à l'étude mais n'est pas encore activé.",
+    answer: "Non. ACADIA est actuellement accessible sans paiement.",
   },
 
   {

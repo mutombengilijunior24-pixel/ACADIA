@@ -1,5 +1,6 @@
 import CTAButtons from "./CTAButtons";
 import CTAFeatures from "./CTAFeatures";
+import { PriceTagline } from "../Pricing";
 import Reveal from "../Reveal";
 
 export default function CTA() {
@@ -66,14 +67,14 @@ export default function CTA() {
           <CTAButtons />
 
           <p className="mt-10 text-lg text-blue-100">
-            Version bêta, accessible gratuitement.
+            <PriceTagline />.
             <br />
             Le chercheur reste décisionnaire à chaque étape.
           </p>
 
           <CTAFeatures
             items={[
-              "Commencez gratuitement",
+              "Préparation gratuite",
               "Sans carte bancaire",
               "Spécialisé Sciences Économiques et de Gestion",
               "Export DOCX & PDF",

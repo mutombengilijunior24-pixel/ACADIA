@@ -302,6 +302,11 @@ export async function replaceSurveyQuestions(
   return row ? toSurvey(row) : null;
 }
 
+/** Enquête jamais publiée portant ce titre (la plus récente), pour ne pas créer un doublon à chaque essai. */
+export async function findDraftByTitle(ownerId: string, title: string): Promise<{ id: string } | null> {
+  return prisma.survey.findFirst({ where: { ownerId, title, publicId: null, status: "draft" }, orderBy: { createdAt: "desc" }, select: { id: true } });
+}
+
 export async function publishSurvey(id: string): Promise<Survey | null> {
   const existing = await prisma.survey.findUnique({ where: { id } });
   if (!existing) return null;

@@ -33,6 +33,8 @@ export interface PersistenceInput {
   enabled: boolean;
   /** Pendant la reprise du fichier, la sauvegarde attend (pour ne pas écraser l'état enregistré). */
   paused: boolean;
+  /** Appelé après chaque enregistrement réussi (le travail existe alors sur le serveur). */
+  onSaved?: (sessionId: string) => void;
 }
 
 export function useJourneyPersistence(input: PersistenceInput) {
@@ -46,6 +48,7 @@ export function useJourneyPersistence(input: PersistenceInput) {
   // Empreinte de l'état enregistré : à la reprise, l'état chargé est déjà enregistré.
   const [savedFingerprint, setSavedFingerprint] = useState<string | null>(() => (input.sessionId ? fingerprint : null));
 
+  const onSaved = input.onSaved;
   const save = useCallback(async () => {
     const body = { title: input.title, stage: input.stage, payload: input.snapshot };
     try {
@@ -66,6 +69,7 @@ export function useJourneyPersistence(input: PersistenceInput) {
           if (put.ok) revision.current = (await put.json()).revision;
           setSavedFingerprint(fingerprint);
           setStatus("saved");
+          onSaved?.(id);
           return;
         }
         return handleFailure(res);
@@ -76,6 +80,7 @@ export function useJourneyPersistence(input: PersistenceInput) {
         setSavedFingerprint(fingerprint);
         setStatus("saved");
         setMessage(null);
+        onSaved?.(sessionId.current);
         return;
       }
       return handleFailure(res);
@@ -91,7 +96,7 @@ export function useJourneyPersistence(input: PersistenceInput) {
       else if (res.status === 409 && data.code === "conflict") setStatus("conflict");
       else setStatus("error");
     }
-  }, [input.title, input.stage, input.snapshot, input.summary, input.kind, fingerprint]);
+  }, [input.title, input.stage, input.snapshot, input.summary, input.kind, fingerprint, onSaved]);
 
   useEffect(() => {
     if (!input.enabled || input.paused || status === "unavailable" || status === "conflict") return;

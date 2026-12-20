@@ -11,6 +11,7 @@
 // envoyé par le client.
 // ============================================================
 
+import { paymentRequired } from "@/lib/server/billing/AccessService";
 import { getSessionUser, unauthorized, forbidden, notFound } from "@/lib/supervision/apiAuth";
 import { getSurveyById, listSurveyResponses } from "@/lib/server/survey/SurveyStore";
 import { computeCrosstab, CROSSTAB_TYPES, type CrosstabFilters } from "@/lib/server/survey/SurveyCrosstabService";
@@ -58,6 +59,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const survey = await getSurveyById(id);
   if (!survey) return notFound();
   if (survey.ownerId !== user.id) return forbidden("Cette enquête ne vous appartient pas.", { actorId: user.id, entityType: "Survey", entityId: id });
+
+  const locked = await paymentRequired(user, "INTERPRETATION", { kind: "survey", id }, "L'interprétation de vos résultats se règle à part du questionnaire.");
+  if (locked) return locked;
 
   const limit = rateLimiter.check(rateLimitKey("survey-interpret", user.id), 10, 60 * 60 * 1000);
   if (!limit.allowed) {

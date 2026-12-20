@@ -22,6 +22,8 @@ import {
   Contact,
   BookCheck,
   Users,
+  ShieldCheck,
+  Wallet,
 } from "lucide-react";
 import Logo from "@/components/shared/Logo";
 import { useAuth } from "@/contexts/AuthContext";
@@ -71,13 +73,34 @@ export default function Sidebar({ mobileOpen = false, onClose }: { mobileOpen?: 
     };
   }, [user]);
 
-  const items = [
+  // Nombre de paiements en attente, pour l'équipe seulement (actualisé à chaque changement de page).
+  const staff = user?.role === "admin" || !!user?.accountAdmin;
+  const [toVerify, setToVerify] = useState(0);
+  useEffect(() => {
+    if (!staff) return;
+    let cancelled = false;
+    void fetch("/api/admin/console", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { toVerify?: number } | null) => !cancelled && data && setToVerify(data.toVerify ?? 0))
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [staff, pathname]);
+
+  const items: Array<{ title: string; href: string; icon: typeof Users; badge?: number }> = [
     ...menuItems.slice(0, 2),
     ...(isTeacher
       ? [{ title: "Espace enseignant", href: "/dashboard/teacher", icon: ClipboardCheck }]
       : [{ title: "Mes TP", href: "/dashboard/mes-tp", icon: BookOpenCheck }]),
     ...menuItems.slice(2),
     ...(user?.role === "supervisor" ? [{ title: "Espace directeur", href: "/dashboard/supervisor", icon: GraduationCap }] : []),
+    ...(staff
+      ? [
+          { title: "Console ACADIA", href: "/dashboard/admin", icon: ShieldCheck },
+          { title: "Paiements à vérifier", href: "/dashboard/admin/payments", icon: Wallet, badge: toVerify },
+        ]
+      : []),
     ...(user?.role === "admin"
       ? [
           { title: "Comptes inscrits", href: "/dashboard/admin/users", icon: Users },
@@ -119,7 +142,7 @@ export default function Sidebar({ mobileOpen = false, onClose }: { mobileOpen?: 
         <nav className="flex-1 space-y-0.5 p-3">
           {items.map((item) => {
             const Icon = item.icon;
-            const isActive = item.href === "/dashboard" ? pathname === "/dashboard" : pathname === item.href || pathname.startsWith(`${item.href}/`);
+            const isActive = item.href === "/dashboard" || item.href === "/dashboard/admin" ? pathname === item.href : pathname === item.href || pathname.startsWith(`${item.href}/`);
 
             return (
               <Link
@@ -131,7 +154,8 @@ export default function Sidebar({ mobileOpen = false, onClose }: { mobileOpen?: 
                 }`}
               >
                 <Icon size={18} className="shrink-0" />
-                <span>{item.title}</span>
+                <span className="flex-1">{item.title}</span>
+                {item.badge ? <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${isActive ? "bg-white text-acadia-blue" : "bg-amber-600 text-white"}`}>{item.badge}</span> : null}
               </Link>
             );
           })}

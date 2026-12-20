@@ -78,6 +78,10 @@ model User {
   bugReports      BugReport[]       @relation("BugReportUser")
   featureRequests FeatureRequest[]  @relation("FeatureRequestUser")
 
+  // Paiements : administrateurs de compte et demandes a l'equipe.
+  accountAdmin    AccountAdmin?    @relation("AccountAdminUser")
+  supportRequests SupportRequest[] @relation("SupportRequestUser")
+
   // Academic Assessment (mission dédiée)
   assignmentsAsTeacher   Assignment[]           @relation("AssignmentTeacher")
   assessmentSubmissions  AssessmentSubmission[] @relation("AssessmentSubmissionStudent")
@@ -908,6 +912,10 @@ model Entitlement {
   source    String // beta_free | payment | admin_grant | promo
   paymentId String?
   grantedAt DateTime @default(now())
+  /// Sujet couvert par le droit (un paiement = un sujet), verrouille apres paiement.
+  subject       String?
+  /// Correction exceptionnelle autorisee par un administrateur jusqu'a cette date.
+  unlockedUntil DateTime?
 
   @@unique([userId, projectId, key])
   @@index([userId])
@@ -935,9 +943,57 @@ model Payment {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
+  // Paiement Mobile Money declare par l'etudiant puis verifie par un administrateur (provider "momo_manual").
+  subject          String? // sujet couvert, fige au moment de la declaration
+  amountCdf        Int? // equivalent en francs affiche a l'etudiant
+  creditedOperator String?
+  creditedNumber   String?
+  senderPhone      String?
+  transactionId    String?   @unique // un numero de transaction ne sert qu'une fois
+  declaredAt       DateTime?
+  decidedAt        DateTime?
+  decidedById      String?
+
   @@index([userId])
   @@index([projectId])
   @@index([status])
+}
+
+/// Administrateur de compte : ajoute par le proprietaire, confirme les paiements et traite les demandes.
+/// Le role du compte (etudiant, directeur) ne change pas.
+model AccountAdmin {
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  displayName   String
+  phone         String
+  showAsContact Boolean  @default(true)
+  active        Boolean  @default(true)
+  createdById   String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user User @relation("AccountAdminUser", fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Demande d'un etudiant a l'equipe : corriger le sujet paye, rouvrir les questions, probleme de paiement, autre.
+model SupportRequest {
+  id              String    @id @default(cuid())
+  userId          String
+  kind            String // subject | questions | payment | other
+  scope           String? // "survey:<id>" | "journey:<id>"
+  entitlementKey  String?
+  message         String
+  proposedSubject String?
+  status          String    @default("open") // open | accepted | refused
+  answer          String?
+  handledById     String?
+  handledAt       DateTime?
+  createdAt       DateTime  @default(now())
+
+  user User @relation("SupportRequestUser", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([userId])
 }
 
 // ------------------------------------------------------------

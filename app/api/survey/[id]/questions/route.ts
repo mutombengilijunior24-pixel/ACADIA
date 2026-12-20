@@ -8,6 +8,7 @@
 // SurveyStore.replaceSurveyQuestions).
 // ============================================================
 
+import { questionsLocked } from "@/lib/server/billing/AccessService";
 import { getSessionUser, unauthorized, forbidden, notFound } from "@/lib/supervision/apiAuth";
 import { getSurveyById, replaceSurveyQuestions } from "@/lib/server/survey/SurveyStore";
 import { controlQuestionnaireQuality } from "@/lib/core/survey/SurveyQualityControl";
@@ -52,6 +53,11 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
     if (!q.text?.trim() || !q.type) {
       return Response.json({ error: "Chaque question doit avoir un texte et un type." }, { status: 400 });
     }
+  }
+
+  // Dès la première réponse, changer les questions fausserait les résultats (et permettrait de réutiliser un paiement pour un autre sujet).
+  if (await questionsLocked(user, id)) {
+    return Response.json({ error: "Votre enquête a déjà reçu des réponses : ses questions ne changent plus. Pour une correction, envoyez une demande à l'équipe depuis cette page.", code: "questions_locked" }, { status: 409 });
   }
 
   // Même contrôle qualité qu'à la génération (doublons, quasi-doublons,

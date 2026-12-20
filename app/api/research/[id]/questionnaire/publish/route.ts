@@ -11,7 +11,8 @@
 
 import { getSessionUser, unauthorized, notFound, forbidden } from "@/lib/supervision/apiAuth";
 import { getResearchProjectRecord } from "@/lib/server/research/ResearchStateService";
-import { createSurvey, publishSurvey } from "@/lib/server/survey/SurveyStore";
+import { createSurvey, findDraftByTitle, publishSurvey, replaceSurveyQuestions } from "@/lib/server/survey/SurveyStore";
+import { paymentRequired } from "@/lib/server/billing/AccessService";
 import { toSurveyPayload } from "@/lib/core/questionnaire/QuestionnaireToSurvey";
 import { rateLimiter, rateLimitKey } from "@/lib/server/security/RateLimiter";
 
@@ -49,13 +50,19 @@ export async function POST(request: Request, context: RouteContext) {
   }
 
   try {
-    const survey = await createSurvey({
+    const title = record.project.title || "Questionnaire";
+    // Brouillon déjà créé par un essai précédent (en attente de paiement) : mis à jour plutôt que dupliqué.
+    const draft = await findDraftByTitle(user.id, title);
+    if (draft) await replaceSurveyQuestions(draft.id, payload.questions);
+    const survey = draft ?? await createSurvey({
       ownerId: user.id,
-      title: record.project.title || "Questionnaire",
+      title,
       description: instrument.questionnaire.description,
       categories: payload.categories,
       questions: payload.questions,
     });
+    const locked = await paymentRequired(user, "QUESTIONNAIRE", { kind: "survey", id: survey.id }, "Votre questionnaire est prêt. Réglez sa publication pour obtenir votre lien.");
+    if (locked) return Response.json({ ...(await locked.json()), surveyId: survey.id }, { status: 402 });
     const published = await publishSurvey(survey.id);
     if (!published?.publicId) {
       return Response.json({ error: "La publication a échoué. Réessayez dans un instant." }, { status: 502 });

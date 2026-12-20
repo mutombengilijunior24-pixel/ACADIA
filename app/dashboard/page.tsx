@@ -6,6 +6,7 @@ import { FolderKanban, Plus } from "lucide-react";
 
 import OnboardingModal from "@/components/dashboard/OnboardingModal";
 import RoleFocusWidget from "@/components/dashboard/RoleFocusWidget";
+import MyPayments from "@/components/billing/MyPayments";
 import DataActions from "@/components/research/DataActions";
 import { useAuth } from "@/contexts/AuthContext";
 import { useResearch } from "@/contexts/ResearchContext";
@@ -55,6 +56,8 @@ export default function DashboardPage() {
         <h2 className="text-xl font-bold text-acadia-navy">Que voulez-vous faire ?</h2>
         <DataActions collect={{ href: collectHref(works[0]) }} interpret={{ href: interpretHref(works[0]) }} />
       </section>
+
+      <MyPayments />
 
       <section className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-2">

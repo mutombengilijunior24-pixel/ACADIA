@@ -9,6 +9,7 @@
 // ============================================================
 
 import mammoth from "mammoth";
+import { aiQuotaReached, recordAiCreation } from "@/lib/server/billing/AccessService";
 import { getSessionUser, unauthorized } from "@/lib/supervision/apiAuth";
 import { extractQuestionnaireFromText } from "@/lib/ai/openai/SurveyDocumentAI";
 import { classifyAIError, sanitizeMessage, AI_USER_FACING_ERROR } from "@/lib/ai/openai/errorClassification";
@@ -66,8 +67,13 @@ export async function POST(request: Request) {
     return Response.json({ error: "Aucun texte n'a pu être extrait de ce document." }, { status: 400 });
   }
 
+  // La lecture du document passe par l'IA : même nombre offert que la création.
+  const quota = await aiQuotaReached(user);
+  if (quota) return quota;
+
   try {
     const questionnaire = await extractQuestionnaireFromText(rawText);
+    await recordAiCreation(user.id);
     return Response.json({ questionnaire }, { status: 200 });
   } catch (error) {
     const rawMessage = error instanceof Error ? error.message : "Une erreur inattendue est survenue pendant l'analyse du document.";

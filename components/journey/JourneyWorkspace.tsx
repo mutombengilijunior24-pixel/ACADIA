@@ -1,9 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { gunzipSync } from "fflate";
 import { ArrowLeft, Check, CircleDot, Loader2, RotateCcw } from "lucide-react";
 
+import { AccessGate } from "@/components/billing/AccessGate";
+import { PriceNote } from "@/components/billing/PriceNote";
+import { SubjectLockNotice, useSubjectLock } from "@/components/billing/SubjectLock";
+import { useAccess } from "@/components/billing/useAccess";
 import { FileDropZone, FileSummary, PreviewStep } from "@/components/data/ImportStep";
 import { buttonClass, Notice, Section } from "@/components/data/ui";
 import { importFlowReducer, initialImportFlow } from "@/lib/core/data/flow";
@@ -264,6 +268,14 @@ export default function JourneyWorkspace({
   const awaitingFile = restore.status === "loading" || restore.status === "needs_file" || restore.status === "mismatch";
   const active: StepId = awaitingFile && STEP_ORDER.indexOf(chosen) > STEP_ORDER.indexOf("data") ? "data" : chosen;
 
+  // Accès payant : la préparation est libre ; les résultats ne sont ni calculés ni montrés avant l'accord du serveur.
+  const [saved, setSaved] = useState<{ id: string | null; tick: number }>({ id: sessionId, tick: 0 });
+  const access = useAccess("INTERPRETATION", saved.id ? `journey:${saved.id}` : null, true, active === "results" ? String(saved.tick) : "");
+  const granted = access.state?.granted === true;
+  const lock = useSubjectLock(access.state, research?.title ?? null);
+  const [lockRevision, setLockRevision] = useState(0);
+  const onSaved = useCallback((id: string) => setSaved((s) => ({ id, tick: s.tick + 1 })), []);
+
   // --- Données --------------------------------------------------------
   const read = async (file: File, options: ImportOptions) => {
     const token = ++readToken.current;
@@ -384,6 +396,7 @@ export default function JourneyWorkspace({
     summary,
     enabled: fieldConfirmed || !!research,
     paused: restore.status === "loading",
+    onSaved,
   });
 
   // Reprise : relit le fichier, vérifie son empreinte, puis rejoue les décisions de préparation.
@@ -445,7 +458,7 @@ export default function JourneyWorkspace({
   // Reprise : les résultats enregistrés ne sont pas stockés comme des faits ; ils sont recalculés par les mêmes moteurs.
   const autoRan = useRef(false);
   useEffect(() => {
-    if (autoRan.current || !snap?.hadResults || execution || running) return;
+    if (!granted || autoRan.current || !snap?.hadResults || execution || running) return;
     if (snap.data && restore.status !== "done") return;
     if (!plan || !prepared || !variables || !planKey || !execKey || planKey !== planValidatedKey) return;
     autoRan.current = true;
@@ -456,12 +469,17 @@ export default function JourneyWorkspace({
     } catch (e) {
       setRunError(e instanceof Error ? e.message : String(e));
     }
-  }, [snap, execution, running, restore.status, plan, prepared, variables, planKey, execKey, planValidatedKey, planDecisions, alpha, independence, structural]);
+  }, [granted, snap, execution, running, restore.status, plan, prepared, variables, planKey, execKey, planValidatedKey, planDecisions, alpha, independence, structural]);
 
   // Calcul : état « en cours » affiché, puis résultats ou erreur explicite (jamais de résultat de remplacement).
   const runPlan = () => {
     if (!plan || !prepared || !variables || !planKey || !execKey) return;
     setPlanValidatedKey(planKey);
+    if (!granted) {
+      // Plan validé, accès fermé : l'étape des résultats explique comment l'ouvrir.
+      setView("results");
+      return;
+    }
     setRunning(true);
     setRunError(null);
     setView("results");
@@ -642,9 +660,22 @@ export default function JourneyWorkspace({
           />
         ) : null}
         {active === "research" ? (
+          <SubjectLockNotice
+            state={access.state}
+            lock={lock}
+            currentTitle={research?.title ?? null}
+            onApply={(title) => {
+              setResearch((r) => (r ? { ...r, title } : r));
+              setLockRevision((n) => n + 1);
+            }}
+          />
+        ) : null}
+        {active === "research" ? (
           <ResearchStep
+            key={lockRevision}
             report={report}
             onAnalyze={(input) => {
+              if (!lock.accept(input.title)) return;
               setResearch(input);
               setView("research");
             }}
@@ -784,6 +815,7 @@ export default function JourneyWorkspace({
             onConfirm={confirmMapping}
           />
         ) : null}
+        {active === "plan" ? <PriceNote state={access.state} /> : null}
         {active === "plan" ? <OrchestrationPanel routing={routing} /> : null}
         {active === "plan" && plan ? (
           <PlanStep
@@ -800,7 +832,8 @@ export default function JourneyWorkspace({
           />
         ) : null}
         {active === "results" ? (
-          running ? (
+          <AccessGate access={access}>
+          {running ? (
             <Section title="6. Résultats et interprétation">
               <p className="flex items-center gap-2 text-sm text-slate-700" role="status">
                 <Loader2 size={18} className="animate-spin text-indigo-600" aria-hidden /> Calcul en cours…
@@ -821,10 +854,19 @@ export default function JourneyWorkspace({
           ) : currentExecution && interpretation ? (
             <ResultsStep execution={currentExecution} interpretation={interpretation} chain={chain} assessments={assessments} chainInterpretation={chainInterpretation} trace={trace} perspective={routing.perspective} question={mainQuestion} stale={resultsState === "stale"} onRerun={runPlan} onEditPlan={() => setView("plan")} />
           ) : (
-            <Notice tone="info" title="Pas encore de résultats">
-              Validez le plan d&apos;analyse pour lancer les calculs.
+            <Notice
+              tone="info"
+              title="Vos résultats sont prêts à être calculés"
+              action={
+                <button type="button" className={buttonClass.primary} onClick={planState === "validated" ? runPlan : () => setView("plan")}>
+                  {planState === "validated" ? "Afficher mes résultats" : "Revoir le plan"}
+                </button>
+              }
+            >
+              {planState === "validated" ? "Votre plan d'analyse est validé." : "Validez le plan d'analyse pour lancer les calculs."}
             </Notice>
-          )
+          )}
+          </AccessGate>
         ) : null}
         {previous ? (
           <div className="border-t border-slate-200 pt-4">

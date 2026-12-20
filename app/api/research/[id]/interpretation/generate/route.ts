@@ -18,6 +18,7 @@ import { assessHypotheses } from "@/lib/core/analysis/HypothesisAssessmentEngine
 import { logAudit } from "@/lib/server/audit/AuditLog";
 import { ensureEntitlement, EntitlementRequiredError } from "@/lib/server/billing/EntitlementService";
 import { getCatalogEntry, getEffectivePriceUsd } from "@/lib/server/billing/PricingConfig";
+import { paymentRequired } from "@/lib/server/billing/AccessService";
 import { z } from "zod";
 
 function readDatasetUpdatedAt(dataset: unknown): string {
@@ -41,6 +42,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (record.ownerId !== user.id) {
     return forbidden("Ce projet ne vous appartient pas.", { actorId: user.id, entityType: "ResearchProject", entityId: id });
   }
+
+  // Ancien parcours : même règle que le parcours guidé (les projets déjà interprétés restent ouverts).
+  const locked = await paymentRequired(user, "INTERPRETATION", { kind: "research", id }, "L'interprétation de vos données se règle avant d'afficher les résultats.");
+  if (locked) return locked;
 
   // Mission Conversion + Pay-as-you-progress — "Interprétation 🔒".
   try {

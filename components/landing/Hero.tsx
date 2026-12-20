@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { PriceTagline } from "./Pricing";
 import { ArrowRight, BarChart3, CheckCircle2, ClipboardList } from "lucide-react";
 import HeroPathsPreview from "./HeroPathsPreview";
 
@@ -92,7 +93,7 @@ export default function Hero() {
             <div className="mt-8 space-y-3 text-slate-600">
               <p className="flex items-center gap-3">
                 <CheckCircle2 className="text-emerald-500" size={20} />
-                Gratuit pour commencer, sans carte bancaire
+                <PriceTagline />
               </p>
               <p className="flex items-center gap-3">
                 <CheckCircle2 className="text-emerald-500" size={20} />

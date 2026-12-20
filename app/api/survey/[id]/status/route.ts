@@ -2,6 +2,7 @@
 // ACADIA — SURVEY : CHANGEMENT DE STATUT (suspendre/clôturer/réactiver)
 // ============================================================
 
+import { paymentRequired } from "@/lib/server/billing/AccessService";
 import { getSessionUser, unauthorized, forbidden, notFound } from "@/lib/supervision/apiAuth";
 import { getSurveyById, setSurveyStatus } from "@/lib/server/survey/SurveyStore";
 import { logAudit } from "@/lib/server/audit/AuditLog";
@@ -28,6 +29,13 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
   if (!body.status || !ALLOWED.includes(body.status as (typeof ALLOWED)[number])) {
     return Response.json({ error: "Statut invalide." }, { status: 400 });
+  }
+
+  // Réactiver une enquête suit la même règle que la publier : jamais un moyen de contourner le paiement.
+  if (body.status === "active") {
+    if (!existing.publicId) return Response.json({ error: "Publiez d'abord cette enquête." }, { status: 409 });
+    const locked = await paymentRequired(user, "QUESTIONNAIRE", { kind: "survey", id }, "Réglez la publication de ce questionnaire pour le réactiver.");
+    if (locked) return locked;
   }
 
   const survey = await setSurveyStatus(id, body.status as (typeof ALLOWED)[number]);

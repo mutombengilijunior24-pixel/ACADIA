@@ -6,6 +6,7 @@ import HowItWorks from "@/components/landing/HowItWorks";
 import Features from "@/components/landing/Features";
 import AcadiaBrain from "@/components/landing/AcadiaBrain";
 import ForWhom from "@/components/landing/ForWhom";
+import Pricing from "@/components/landing/Pricing";
 import FAQ from "@/components/landing/faq/FAQ";
 import CTA from "@/components/landing/cta/CTA";
 import Footer from "@/components/landing/footer/Footer";
@@ -32,6 +33,7 @@ export default function HomePage() {
       <Features />
       <AcadiaBrain />
       <ForWhom />
+      <Pricing />
       <FAQ />
       <CTA />
       <Footer />

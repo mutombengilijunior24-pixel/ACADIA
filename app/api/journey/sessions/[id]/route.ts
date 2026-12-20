@@ -12,9 +12,11 @@ import { z } from "zod";
 import { isJourneyKind, payloadSchemaFor } from "@/lib/core/journey/kinds";
 import { PERSISTENCE_LIMITS, sessionSummarySchema } from "@/lib/core/journey/persistence";
 import { logAudit } from "@/lib/server/audit/AuditLog";
+import { prisma } from "@/lib/server/db/prisma";
 import { documentStorageProvider } from "@/lib/server/documents/DocumentStorageProvider";
 import { deleteSession, getSession, journeyErrorResponse, ownerAndKindOf, ownerOf, saveSession, updateSessionMeta } from "@/lib/server/journey/JourneySessionService";
 import { rateLimitKey, rateLimiter } from "@/lib/server/security/RateLimiter";
+import { AccessError, accessErrorResponse, assertSubjectUnchanged } from "@/lib/server/billing/AccessService";
 import { forbidden, getSessionUser, notFound, unauthorized } from "@/lib/supervision/apiAuth";
 
 export const runtime = "nodejs";
@@ -88,10 +90,28 @@ export async function PUT(request: Request, context: RouteContext) {
     if (!isJourneyKind(record.kind)) return Response.json({ error: "Moteur d'interprétation inconnu." }, { status: 400 });
     const payload = payloadSchemaFor(record.kind).safeParse(parsed.data.payload);
     if (!payload.success) return Response.json({ error: "Corps de requête invalide." }, { status: 400 });
+    // Un paiement couvre un sujet : une interprétation payée ne devient pas celle d'un autre travail.
+    const nextTitle = researchTitle(payload.data);
+    if (nextTitle) await assertSubjectUnchanged(user, "INTERPRETATION", { kind: "journey", id }, nextTitle, () => storedResearchTitle(id));
     const saved = await saveSession(user.id, id, { revision: parsed.data.revision, title: parsed.data.title, stage: parsed.data.stage, payload: JSON.stringify(payload.data), summary: parsed.data.summary ? JSON.stringify(parsed.data.summary) : null });
     return Response.json(saved, { status: 200 });
   } catch (error) {
+    if (error instanceof AccessError) return accessErrorResponse(error);
     return journeyErrorResponse(error);
+  }
+}
+
+const researchTitle = (payload: unknown): string | null => {
+  const title = (payload as { research?: { title?: unknown } | null } | null)?.research?.title;
+  return typeof title === "string" && title.trim() ? title.trim() : null;
+};
+
+async function storedResearchTitle(id: string): Promise<string | null> {
+  const row = await prisma.journeySession.findUnique({ where: { id }, select: { payload: true } });
+  try {
+    return row ? researchTitle(JSON.parse(row.payload)) : null;
+  } catch {
+    return null;
   }
 }
 
@@ -119,6 +139,9 @@ export async function DELETE(_request: Request, context: RouteContext) {
   try {
     const denied = await ownership(id, user.id);
     if (denied) return denied;
+    // Supprimer un travail payé ferait perdre le paiement : l'archivage le masque sans rien perdre.
+    const paid = await prisma.entitlement.findFirst({ where: { userId: user.id, projectId: `journey:${id}`, status: "active", source: "payment" }, select: { id: true } });
+    if (paid) return Response.json({ error: "Cette interprétation est payée : archivez-la plutôt, vous pourrez toujours la rouvrir.", code: "paid" }, { status: 409 });
     const { fileDocumentId } = await deleteSession(user.id, id);
     if (fileDocumentId) await documentStorageProvider.delete(fileDocumentId).catch(() => false);
     await logAudit({ actorId: user.id, action: "JOURNEY_SESSION_DELETED", entityType: "JourneySession", entityId: id });

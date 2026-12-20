@@ -16,6 +16,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
+import { PaymentPanel } from "@/components/billing/PaymentPanel";
+import { useAccess } from "@/components/billing/useAccess";
 import { ArrowLeft, Users2, ExternalLink, Share2, Download, Search, X, ChevronDown, ChevronUp, Sparkles, Loader2, AlertTriangle, RefreshCw } from "lucide-react";
 import type { SurveyQuestionFrequency, SurveyStats } from "@/lib/core/survey/SurveyTypes";
 
@@ -293,6 +295,7 @@ function InterpretPanel({
   filtersDescription,
   contextLabel,
   onInterpreted,
+  onPaymentRequired,
 }: {
   surveyId: string;
   payload: InterpretPayload;
@@ -300,6 +303,7 @@ function InterpretPanel({
   filtersDescription: string;
   contextLabel?: string;
   onInterpreted?: (result: { interpretation: InterpretationResult; contextLabel?: string; filtersDescription: string }) => void;
+  onPaymentRequired: () => void;
 }) {
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [result, setResult] = useState<{ interpretation: InterpretationResult; smallSample: boolean } | null>(null);
@@ -328,6 +332,11 @@ function InterpretPanel({
         body: JSON.stringify(payload),
       });
       const json = await res.json().catch(() => null);
+      if (res.status === 402) {
+        setStatus("idle");
+        onPaymentRequired();
+        return;
+      }
       if (!res.ok) {
         setErrorMsg(json?.error || "ACADIA n'a pas pu terminer l'analyse.");
         setStatus("error");
@@ -625,6 +634,16 @@ export default function SurveyAnalyticsPage() {
     }
   }
 
+  // Interprétation et rapport rédigé : service distinct du questionnaire, payé une fois pour ce sujet.
+  const access = useAccess("INTERPRETATION", `survey:${surveyId}`);
+  const [paying, setPaying] = useState(false);
+  function openPayment() {
+    setPaying(true);
+    void access.refresh();
+  }
+  const declared = access.state?.offer?.declaration?.status;
+  const paymentOpen = !!access.state?.offer && (paying || declared === "a_verifier" || declared === "refuse");
+
   async function exportPdf(mode: "export" | "report") {
     const busyKey = mode === "report" ? "report" : "pdf";
     setExportBusy(busyKey);
@@ -643,6 +662,10 @@ export default function SurveyAnalyticsPage() {
           interpretationContextLabel: lastInterpretation?.contextLabel,
         }),
       });
+      if (res.status === 402) {
+        openPayment();
+        return;
+      }
       if (!res.ok) {
         setExportError(mode === "report" ? "Nous n'avons pas pu générer le rapport. Veuillez réessayer." : "Votre export n'a pas pu être préparé. Veuillez réessayer.");
         return;
@@ -710,6 +733,11 @@ export default function SurveyAnalyticsPage() {
         <p className="mt-1.5 text-2xs text-slate-400">
           {activeFilterChips.length > 0 ? `Export basé sur ${data?.stats.totalResponses ?? 0} répondant${(data?.stats.totalResponses ?? 0) > 1 ? "s" : ""} — filtres actifs.` : "Export basé sur l'ensemble des réponses."}
         </p>
+        {paymentOpen && access.state ? (
+          <div className="mt-4">
+            <PaymentPanel state={access.state} onState={access.apply} />
+          </div>
+        ) : null}
         {exportError && <p className="mt-1 text-2xs font-semibold text-red-600">{exportError}</p>}
 
         {error && <p className="mt-4 rounded-xl bg-red-50 px-3 py-2 text-xs font-semibold text-red-600">{error}</p>}
@@ -753,6 +781,7 @@ export default function SurveyAnalyticsPage() {
                   filtersDescription={filtersDescription}
                   contextLabel="Vue d'ensemble de l'enquête"
                   onInterpreted={setLastInterpretation}
+                  onPaymentRequired={openPayment}
                 />
               </div>
             )}
@@ -1015,6 +1044,7 @@ export default function SurveyAnalyticsPage() {
                                 filtersDescription={filtersDescription}
                                 contextLabel={`${crosstab.variable || crosstab.questionText} × ${COMPARE_BY_LABELS[analyzeCompareBy as CompareByValue]}`}
                                 onInterpreted={setLastInterpretation}
+                  onPaymentRequired={openPayment}
                               />
                             </div>
                           </div>

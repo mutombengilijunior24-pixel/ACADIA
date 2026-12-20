@@ -5,7 +5,8 @@ import { Download, FileSpreadsheet, FileText, Printer } from "lucide-react";
 
 import { PalettePicker } from "@/components/charts/PalettePicker";
 import { buttonClass } from "@/components/data/ui";
-import { chartsOf, renderHtml, type ReportDocument } from "@/lib/core/export/document";
+import { useAuth } from "@/contexts/AuthContext";
+import { chartsOf, renderHtml, withAuthor, type ReportDocument } from "@/lib/core/export/document";
 import { buildDocx } from "@/lib/core/export/docx";
 import { buildWorkbook, chartsSheet, type Sheet } from "@/lib/core/export/xlsx";
 import { useChartPalette } from "@/lib/ui/chartTheme";
@@ -27,8 +28,11 @@ const stamp = () => new Date().toISOString().slice(0, 10);
  * Récupérer les résultats : classeur Excel et document Word avec des graphiques NATIFS
  * (survol, données modifiables), impression / PDF ; dans la palette choisie par l'utilisateur.
  */
-export function ExportBar({ fileBase, sheets, document: buildDocument, title = "Récupérer les résultats" }: { fileBase: string; sheets: () => Sheet[]; document: (palette: string[]) => ReportDocument; title?: string }) {
+export function ExportBar({ fileBase, sheets, document: buildContent, title = "Récupérer les résultats" }: { fileBase: string; sheets: () => Sheet[]; document: (palette: string[]) => ReportDocument; title?: string }) {
   const palette = useChartPalette();
+  const { user } = useAuth();
+  const author = user ? `${user.firstName} ${user.lastName ?? ""}`.trim() : null;
+  const buildDocument = (p: string[]) => withAuthor(buildContent(p), author);
   const [error, setError] = useState<string | null>(null);
   const name = `${fileBase}-${stamp()}`;
 

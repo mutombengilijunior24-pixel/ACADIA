@@ -12,6 +12,8 @@ import { z } from "zod";
 import { getSessionUser, unauthorized, forbidden, notFound } from "@/lib/supervision/apiAuth";
 import { getResearchProjectRecord } from "@/lib/server/research/ResearchStateService";
 import { checkout } from "@/lib/server/billing/EntitlementService";
+import { ACCESS_KEYS } from "@/lib/core/billing/access";
+import { getBillingSettings } from "@/lib/server/billing/AccessService";
 import { ENTITLEMENT_KEYS } from "@/lib/server/billing/PricingConfig";
 import { rateLimiter, rateLimitKey } from "@/lib/server/security/RateLimiter";
 
@@ -45,6 +47,11 @@ export async function POST(request: Request) {
   if (!record) return notFound();
   if (record.ownerId !== user.id) {
     return forbidden("Ce projet ne vous appartient pas.", { actorId: user.id, entityType: "ResearchProject", entityId: projectId });
+  }
+
+  // Paiement actif : ces deux services ne s'obtiennent que par un paiement confirmé, jamais par le déblocage gratuit de la bêta.
+  if ((ACCESS_KEYS as readonly string[]).includes(entitlementKey) && (await getBillingSettings()).active) {
+    return Response.json({ error: "Ce service se règle depuis votre questionnaire ou votre interprétation.", code: "payment_required" }, { status: 402 });
   }
 
   try {

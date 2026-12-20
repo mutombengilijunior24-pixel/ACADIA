@@ -10,9 +10,13 @@
 // jour l'affichage.
 // ============================================================
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
+import { PaymentPanel } from "@/components/billing/PaymentPanel";
+import { PriceNote } from "@/components/billing/PriceNote";
+import { RequestForm } from "@/components/billing/RequestForm";
+import { useAccess } from "@/components/billing/useAccess";
 import QRCode from "qrcode";
 import {
   ArrowLeft,
@@ -72,6 +76,7 @@ export default function SurveyEditorPage() {
 
   const [survey, setSurvey] = useState<Survey | null>(null);
   const [questions, setQuestions] = useState<EditableQuestion[]>([]);
+  const [dirty, setDirty] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
@@ -81,6 +86,11 @@ export default function SurveyEditorPage() {
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [logoUploading, setLogoUploading] = useState(false);
   const [logoError, setLogoError] = useState<string | null>(null);
+
+  // Publication payante : état de l'accès, et panneau de paiement ouvert au clic sur « Publier ».
+  const access = useAccess("QUESTIONNAIRE", `survey:${surveyId}`);
+  const [paying, setPaying] = useState(false);
+  const [questionsLocked, setQuestionsLocked] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -114,10 +124,12 @@ export default function SurveyEditorPage() {
   }, [survey?.publicId]);
 
   function updateQuestion(key: string, patch: Partial<EditableQuestion>) {
+    setDirty(true);
     setQuestions((qs) => qs.map((q) => (q._key === key ? { ...q, ...patch } : q)));
   }
 
   function moveQuestion(key: string, dir: -1 | 1) {
+    setDirty(true);
     setQuestions((qs) => {
       const idx = qs.findIndex((q) => q._key === key);
       const target = idx + dir;
@@ -129,10 +141,12 @@ export default function SurveyEditorPage() {
   }
 
   function removeQuestion(key: string) {
+    setDirty(true);
     setQuestions((qs) => qs.filter((q) => q._key !== key).map((q, i) => ({ ...q, order: i })));
   }
 
   function addQuestion() {
+    setDirty(true);
     setQuestions((qs) => [
       ...qs,
       {
@@ -148,6 +162,7 @@ export default function SurveyEditorPage() {
   }
 
   function addOption(key: string) {
+    setDirty(true);
     setQuestions((qs) =>
       qs.map((q) => {
         if (q._key !== key) return q;
@@ -158,19 +173,21 @@ export default function SurveyEditorPage() {
   }
 
   function updateOption(key: string, optionId: string, label: string) {
+    setDirty(true);
     setQuestions((qs) =>
       qs.map((q) => (q._key === key ? { ...q, options: q.options.map((o) => (o.id === optionId ? { ...o, label } : o)) } : q))
     );
   }
 
   function removeOption(key: string, optionId: string) {
+    setDirty(true);
     setQuestions((qs) =>
       qs.map((q) => (q._key === key ? { ...q, options: q.options.filter((o) => o.id !== optionId) } : q))
     );
   }
 
-  async function saveQuestions() {
-    if (saving) return;
+  async function saveQuestions(): Promise<boolean> {
+    if (saving) return false;
     setSaving(true);
     setError(null);
     setWarnings([]);
@@ -191,14 +208,18 @@ export default function SurveyEditorPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        setQuestionsLocked(data.code === "questions_locked");
         setError(data.error ?? "Impossible d'enregistrer le questionnaire.");
-        return;
+        return false;
       }
       setSurvey(data.survey);
       setQuestions((data.survey.questions as SurveyQuestion[]).map((q) => ({ ...q, _key: nextKey() })));
       setWarnings(data.warnings ?? []);
+      setDirty(false);
+      return true;
     } catch {
       setError("Impossible de contacter le serveur. Vérifiez votre connexion et réessayez.");
+      return false;
     } finally {
       setSaving(false);
     }
@@ -209,8 +230,15 @@ export default function SurveyEditorPage() {
     setPublishing(true);
     setError(null);
     try {
+      // Ce qui est publié (et payé) est ce que l'étudiant voit : ses modifications sont enregistrées d'abord.
+      if (dirty && !(await saveQuestions())) return;
       const res = await fetch(`/api/survey/${surveyId}/publish`, { method: "POST" });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 402) {
+        setPaying(true);
+        await access.refresh();
+        return;
+      }
       if (!res.ok) {
         setError(data.error ?? "Impossible de publier l'enquête.");
         return;
@@ -234,6 +262,10 @@ export default function SurveyEditorPage() {
         body: JSON.stringify({ status }),
       });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 402) {
+        setPaying(true);
+        await access.refresh();
+      }
       if (!res.ok) {
         setError(data.error ?? "Impossible de changer le statut.");
         return;
@@ -295,6 +327,21 @@ export default function SurveyEditorPage() {
       setError("Impossible de copier le lien. Copiez-le manuellement.");
     }
   }
+
+  // Le panneau reste ouvert tant qu'une déclaration attend ou doit être corrigée, même après un rechargement.
+  const declared = access.state?.offer?.declaration?.status;
+  const paymentOpen = !!access.state?.offer && (paying || declared === "a_verifier" || declared === "refuse");
+
+  // Confirmation d'un administrateur pendant que la page est ouverte : l'enquête vient d'être publiée par le serveur.
+  const waited = useRef(false);
+  useEffect(() => {
+    if (declared === "a_verifier") waited.current = true;
+    else if (waited.current && access.state?.granted) {
+      waited.current = false;
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      void load();
+    }
+  }, [declared, access.state?.granted, load]);
 
   if (error && !survey) {
     return (
@@ -452,7 +499,9 @@ export default function SurveyEditorPage() {
             </div>
           </div>
         ) : (
-          <div className="mt-6 flex justify-end">
+          <div className="mt-6 space-y-4">
+            <PriceNote state={access.state} />
+            <div className="flex justify-end">
             <button
               type="button"
               disabled={publishing || questions.length === 0}
@@ -462,8 +511,21 @@ export default function SurveyEditorPage() {
               {publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
               {publishing ? "Publication en cours..." : "Publier l'enquête"}
             </button>
+            </div>
           </div>
         )}
+
+        {paymentOpen && access.state ? (
+          <div className="mt-6">
+            <PaymentPanel state={access.state} onState={access.apply} onGranted={() => void publish()} />
+          </div>
+        ) : null}
+
+        {questionsLocked ? (
+          <div className="mt-6">
+            <RequestForm kind="questions" scope={`survey:${surveyId}`} accessKey="QUESTIONNAIRE" label="Demander à modifier mes questions" />
+          </div>
+        ) : null}
 
         <div className="mt-8">
           <div className="flex items-center justify-between">

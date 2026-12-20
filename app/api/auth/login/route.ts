@@ -7,6 +7,7 @@ import { findUserByEmail, recordLogin } from "@/lib/auth/UserStore";
 import { verifyPassword } from "@/lib/auth/passwords";
 import { createSessionToken, SESSION_COOKIE_MAX_AGE_SECONDS, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { toPublicUser } from "@/lib/auth/AuthTypes";
+import { isAccountAdmin } from "@/lib/server/admin/StaffService";
 import { rateLimiter, rateLimitKey } from "@/lib/server/security/RateLimiter";
 import { logAudit } from "@/lib/server/audit/AuditLog";
 import { trackProductEvent } from "@/lib/server/analytics/ProductEvents";
@@ -54,5 +55,6 @@ export async function POST(request: Request) {
 
   await Promise.all([trackProductEvent({ userId: user.id, eventType: "AUTH_LOGIN" }), recordLogin(user.id)]);
 
-  return Response.json({ user: toPublicUser(user) }, { status: 200 });
+  const accountAdmin = await isAccountAdmin(user.id).catch(() => false);
+  return Response.json({ user: { ...toPublicUser(user), accountAdmin } }, { status: 200 });
 }

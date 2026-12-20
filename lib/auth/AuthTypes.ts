@@ -32,7 +32,10 @@ export interface StoredUser {
   createdAt: string;
 }
 
-export type PublicUser = Omit<StoredUser, "passwordHash">;
+export type PublicUser = Omit<StoredUser, "passwordHash"> & {
+  /** Administrateur de compte (confirme les paiements) : sert à afficher la console, jamais à autoriser une action. */
+  accountAdmin?: boolean;
+};
 
 export interface PasswordResetToken {
   token: string;

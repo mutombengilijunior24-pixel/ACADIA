@@ -267,7 +267,20 @@ export type AuditAction =
   | "DIRECTOR_LINK_REQUESTED"
   | "DIRECTOR_LINK_CANCELLED"
   | "DIRECTOR_LINK_VALIDATED"
-  | "DIRECTOR_LINK_REMOVED";
+  | "DIRECTOR_LINK_REMOVED"
+  // Accès payants et console (lib/server/billing/AccessService.ts, lib/server/admin/StaffService.ts)
+  | "BILLING_SETTINGS_UPDATED"
+  | "FREE_ACCOUNT_GRANTED"
+  | "FREE_ACCOUNT_REVOKED"
+  | "ACCESS_PAYMENT_DECLARED"
+  | "ACCESS_PAYMENT_CONFIRMED"
+  | "ACCESS_PAYMENT_REJECTED"
+  | "AI_QUESTIONNAIRE_CREATED"
+  | "ACCOUNT_ADMIN_SAVED"
+  | "ACCOUNT_ADMIN_REMOVED"
+  | "SUPPORT_REQUEST_CREATED"
+  | "SUPPORT_REQUEST_HANDLED"
+  | "FINANCE_STATEMENT_READ";
 
 export async function logAudit(input: {
   actorId?: string;

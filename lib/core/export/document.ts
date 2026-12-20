@@ -22,6 +22,13 @@ export interface ReportDocument {
   blocks: Block[];
 }
 
+/** Nom de l'auteur sous le titre : un rapport appartient à la personne qui l'a produit. */
+export function withAuthor(doc: ReportDocument, author: string | null): ReportDocument {
+  if (!author) return doc;
+  const at = doc.blocks.findIndex((b) => b.type === "title") + 1;
+  return { ...doc, blocks: [...doc.blocks.slice(0, at), { type: "meta", text: `Travail de ${author}, préparé avec ACADIA.` }, ...doc.blocks.slice(at)] };
+}
+
 export function chartsOf(doc: ReportDocument): ChartSpec[] {
   return doc.blocks.flatMap((b) => (b.type === "chart" ? [b.spec] : []));
 }

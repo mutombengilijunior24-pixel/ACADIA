@@ -24,6 +24,7 @@ import { addIdentificationSection } from "@/lib/core/questionnaire/Questionnaire
 import { rateLimiter, rateLimitKey } from "@/lib/server/security/RateLimiter";
 import { ensureEntitlement, EntitlementRequiredError } from "@/lib/server/billing/EntitlementService";
 import { getCatalogEntry, getEffectivePriceUsd } from "@/lib/server/billing/PricingConfig";
+import { aiQuotaReached, recordAiCreation } from "@/lib/server/billing/AccessService";
 
 export const runtime = "nodejs";
 
@@ -44,6 +45,9 @@ export async function POST(request: Request, context: RouteContext) {
   if (!limit.allowed) {
     return Response.json({ error: "Trop de générations récentes. Réessayez dans quelques minutes." }, { status: 429 });
   }
+
+  const quota = await aiQuotaReached(user);
+  if (quota) return quota;
 
   // Mission Conversion + Pay-as-you-progress — "Questionnaire 🔒".
   try {
@@ -76,6 +80,8 @@ export async function POST(request: Request, context: RouteContext) {
   const withIdentification = addIdentificationSection(result.questionnaire);
 
   const enrichedQuestionnaire = await enrichQuestionnaireWithAI(project, withIdentification, { userId: user.id });
+
+  await recordAiCreation(user.id, id);
 
   const { validation, matrix, quality } = analyzeInstrument(project, enrichedQuestionnaire);
 

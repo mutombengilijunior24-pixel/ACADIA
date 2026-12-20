@@ -2,6 +2,7 @@
 // ACADIA — SURVEY : DÉTAIL / MISE À JOUR (propriétaire uniquement)
 // ============================================================
 
+import { accessErrorResponse, assertSubjectUnchanged } from "@/lib/server/billing/AccessService";
 import { getSessionUser, unauthorized, forbidden, notFound } from "@/lib/supervision/apiAuth";
 import { getSurveyById, updateSurveyMeta } from "@/lib/server/survey/SurveyStore";
 
@@ -39,6 +40,15 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const patch: Record<string, unknown> = {};
   for (const key of allowed) {
     if (key in body) patch[key] = body[key];
+  }
+
+  // Un paiement couvre un sujet : le titre d'une enquête payée ne change plus librement.
+  if (typeof patch.title === "string") {
+    try {
+      await assertSubjectUnchanged(user, "QUESTIONNAIRE", { kind: "survey", id }, patch.title, async () => existing.title);
+    } catch (error) {
+      return accessErrorResponse(error);
+    }
   }
 
   const survey = await updateSurveyMeta(id, patch);
