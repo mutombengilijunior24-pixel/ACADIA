@@ -7,12 +7,13 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "postinstall": "prisma generate",
+    "postinstall": "prisma generate && prisma generate --schema prisma/team/schema.prisma",
     "test": "vitest run"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1119.0",
     "@aws-sdk/s3-request-presigner": "^3.1119.0",
+    "@prisma/adapter-pg": "^6.19.3",
     "@prisma/client": "^6.19.3",
     "@react-pdf/renderer": "^4.8.1",
     "@sentry/nextjs": "^10.71.0",
@@ -21,6 +22,8 @@
     "@stdlib/math-base-special-gammaln": "^0.3.1",
     "@stdlib/stats-base-dists-normal-quantile": "^0.3.1",
     "@stdlib/stats-base-dists-t-quantile": "^0.2.3",
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.120.1",
     "bcryptjs": "^3.0.3",
     "docx": "^9.7.1",
     "exceljs": "^4.4.0",
@@ -39,6 +42,7 @@
     "zod": "^4.5.4"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.4.6",
     "@tailwindcss/postcss": "^4",
     "@types/bcryptjs": "^3.0.0",
     "@types/node": "^20",
@@ -47,6 +51,7 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.2.12",
+    "pglite-prisma-adapter": "^0.6.1",
     "tailwindcss": "^4",
     "typescript": "^5",
     "vitest": "^4.1.11"

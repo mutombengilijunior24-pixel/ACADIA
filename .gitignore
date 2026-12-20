@@ -50,6 +50,9 @@ yarn-error.log*
 # (voir ACADIA_P18_FINAL_INFRA_AUDIT.md)
 /questionnaire-responses.json
 
+# client Prisma du Team OS (généré par postinstall)
+/lib/generated/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

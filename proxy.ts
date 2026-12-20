@@ -11,15 +11,46 @@
 // Protège /dashboard/** : redirige vers /login si aucune session
 // valide n'est présente. Les routes API d'authentification et les
 // assets restent accessibles sans session.
+//
+// Team OS (/team, /api/team) : espace séparé, avec sa propre connexion.
+// Ici on rafraîchit seulement sa session ; chaque page et chaque route
+// vérifie l'autorisation côté serveur (lib/team/auth.ts). Une session
+// ACADIA n'y donne aucun droit.
 // ============================================================
 
+import { createServerClient } from "@supabase/ssr";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { verifySessionToken, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { findUserById } from "@/lib/auth/UserStore";
 
+async function refreshTeamSession(request: NextRequest) {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !key) return NextResponse.next({ request });
+
+  let response = NextResponse.next({ request });
+  const supabase = createServerClient(url, key, {
+    cookies: {
+      getAll() {
+        return request.cookies.getAll();
+      },
+      setAll(cookiesToSet) {
+        for (const { name, value } of cookiesToSet) request.cookies.set(name, value);
+        response = NextResponse.next({ request });
+        for (const { name, value, options } of cookiesToSet) response.cookies.set(name, value, options);
+      },
+    },
+  });
+  // Déclenche le rafraîchissement du jeton si nécessaire.
+  await supabase.auth.getUser();
+  return response;
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  if (pathname === "/team" || pathname.startsWith("/team/") || pathname.startsWith("/api/team/")) return refreshTeamSession(request);
 
   const isProtected = pathname.startsWith("/dashboard");
   if (!isProtected) return NextResponse.next();
@@ -48,5 +79,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*"],
+  matcher: ["/dashboard/:path*", "/team/:path*", "/api/team/:path*"],
 };

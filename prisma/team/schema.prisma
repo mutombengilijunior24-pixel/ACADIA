@@ -1,0 +1,625 @@
+// ACADIA TEAM OS — schéma Prisma du cockpit d'exécution de l'équipe.
+//
+// Second schéma du projet : il vit dans le schéma PostgreSQL `team_os`, avec son propre
+// client (lib/generated/team) et ses propres migrations (prisma/team/migrations).
+// Le schéma principal d'ACADIA reste prisma/schema.prisma (schéma PostgreSQL `public`).
+// Toutes les tables du module sont préfixées `team_` pour rester
+// faiblement couplées au reste d'ACADIA. `audit_logs`, `product_events`
+// et `notifications` sont génériques et réutilisables par les autres modules.
+
+generator client {
+  provider        = "prisma-client"
+  output          = "../../lib/generated/team"
+  engineType      = "client"
+  previewFeatures = ["relationJoins"]
+}
+
+datasource db {
+  provider = "postgresql"
+  // Utilisée uniquement par « prisma migrate » ; doit se terminer par ?schema=team_os.
+  // L'application se connecte avec DATABASE_URL et le schéma team_os (lib/team/db.ts).
+  url      = env("TEAM_OS_DATABASE_URL")
+}
+
+// ============================================================
+// Enums
+// ============================================================
+
+enum TeamRole {
+  CEO
+  BRAND_CREATOR
+  BUSINESS_DEVELOPMENT
+  CTO
+  HR
+  MANAGER
+  MEMBER
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  BLOCKED
+  COMPLETED
+  CANCELLED
+}
+
+enum TaskPriority {
+  P1_CRITICAL
+  P2_HIGH
+  P3_NORMAL
+}
+
+enum TaskKind {
+  CHECK
+  COUNTER
+}
+
+enum Recurrence {
+  ONCE
+  DAILY
+  WEEKLY
+  MONTHLY
+}
+
+enum GoalScope {
+  COMPANY
+  TEAM
+  ROLE
+  INDIVIDUAL
+  CAMPAIGN
+  MISSION
+}
+
+enum GoalPeriod {
+  YEAR
+  QUARTER
+  MONTH
+  WEEK
+  DAY
+}
+
+enum GoalStatus {
+  ACTIVE
+  AT_RISK
+  COMPLETED
+  CANCELLED
+}
+
+enum GoalDirection {
+  AT_LEAST
+  AT_MOST
+}
+
+enum MissionStatus {
+  PLANNED
+  ACTIVE
+  AT_RISK
+  BLOCKED
+  COMPLETED
+  CANCELLED
+}
+
+enum BlockerPriority {
+  CRITICAL
+  HIGH
+  NORMAL
+}
+
+enum BlockerStatus {
+  OPEN
+  RESOLVED
+}
+
+enum EvidenceType {
+  LINK
+  FILE
+  IMAGE
+  NOTE
+  CRM_RECORD
+  PRODUCT_RECORD
+  ANALYTICS_RECORD
+}
+
+enum KpiCategory {
+  BUSINESS
+  MARKETING
+  PARTNERSHIPS
+  PRODUCT
+  TEAM
+}
+
+enum KpiAggregation {
+  SUM
+  LAST
+}
+
+enum KpiScope {
+  COMPANY
+  TEAM
+  INDIVIDUAL
+  CAMPAIGN
+}
+
+enum KpiSource {
+  MANUAL
+  SYSTEM
+}
+
+// ============================================================
+// Organisation & membres
+// ============================================================
+
+/// Configuration unique de l'organisation (ligne id = "acadia").
+model OrgSettings {
+  id              String   @id @default("acadia")
+  timezone        String   @default("Africa/Lubumbashi")
+  /// Jour de la revue hebdomadaire (1 = lundi … 7 = dimanche, ISO).
+  weeklyReviewDay Int      @default(5)
+  currency        String   @default("USD")
+  updatedAt       DateTime @updatedAt
+
+  @@map("team_org_settings")
+}
+
+/// Une personne de l'équipe ACADIA. Liée à l'utilisateur Supabase Auth
+/// (authUserId) lors de sa première connexion, par correspondance d'email.
+model Member {
+  id         String   @id @default(cuid())
+  authUserId String?  @unique
+  email      String   @unique
+  name       String
+  role       TeamRole @default(MEMBER)
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  memberships       TeamMember[]
+  assignedTasks     Task[]          @relation("TaskAssignee")
+  createdTasks      Task[]          @relation("TaskCreator")
+  ownedGoals        Goal[]          @relation("GoalOwner")
+  ownedMissions     Mission[]       @relation("MissionOwner")
+  missionMembership MissionMember[]
+  reportedBlockers  Blocker[]       @relation("BlockerReporter")
+  assignedBlockers  Blocker[]       @relation("BlockerResponsible")
+  evidence          Evidence[]      @relation("EvidenceAuthor")
+  dailyReports      DailyReport[]
+  notifications     Notification[]
+
+  @@index([role])
+  @@map("team_members")
+}
+
+model Team {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  createdAt   DateTime @default(now())
+
+  members TeamMember[]
+  tasks   Task[]
+  goals   Goal[]
+
+  @@map("team_teams")
+}
+
+/// Appartenance à une équipe. `isLead` donne les droits de MANAGER sur l'équipe.
+model TeamMember {
+  teamId   String
+  memberId String
+  isLead   Boolean  @default(false)
+  joinedAt DateTime @default(now())
+
+  team   Team   @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@id([teamId, memberId])
+  @@index([memberId])
+  @@map("team_team_members")
+}
+
+// ============================================================
+// Tâches
+// ============================================================
+
+/// Modèle de tâche récurrente par rôle, modifiable depuis l'administration.
+/// target > 1 => compteur (ex. « Prospects 0 / 10 »).
+model TaskTemplate {
+  id               String       @id @default(cuid())
+  role             TeamRole
+  title            String
+  description      String?
+  frequency        Recurrence   @default(DAILY)
+  target           Int          @default(1)
+  metricKey        String?
+  priority         TaskPriority @default(P3_NORMAL)
+  required         Boolean      @default(true)
+  evidenceRequired Boolean      @default(false)
+  expectedOutput   String?
+  expectedOutcome  String?
+  enabled          Boolean      @default(true)
+  sortOrder        Int          @default(0)
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  tasks Task[]
+
+  @@index([role, enabled])
+  @@map("team_task_templates")
+}
+
+model Task {
+  id               String       @id @default(cuid())
+  title            String
+  description      String?
+  kind             TaskKind     @default(CHECK)
+  target           Int          @default(1)
+  progress         Int          @default(0)
+  metricKey        String?
+  status           TaskStatus   @default(TODO)
+  priority         TaskPriority @default(P3_NORMAL)
+  recurrence       Recurrence   @default(ONCE)
+  /// Clé de période des tâches générées : "2026-10-07", "2026-W41", "2026-10".
+  periodKey        String?
+  required         Boolean      @default(true)
+  evidenceRequired Boolean      @default(false)
+  /// Tâche rattachée à une opération essentielle (ni objectif ni mission).
+  essentialOp      Boolean      @default(false)
+  dueAt            DateTime?
+
+  expectedOutput  String?
+  actualOutput    String?
+  outputAchieved  Boolean?
+  expectedOutcome String?
+  actualOutcome   String?
+  outcomeAchieved Boolean?
+
+  completedAt   DateTime?
+  completedById String?
+
+  assigneeId  String
+  createdById String?
+  teamId      String?
+  templateId  String?
+  goalId      String?
+  missionId   String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  assignee  Member        @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: Cascade)
+  createdBy Member?       @relation("TaskCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  team      Team?         @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  template  TaskTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  goal      Goal?         @relation(fields: [goalId], references: [id], onDelete: SetNull)
+  mission   Mission?      @relation(fields: [missionId], references: [id], onDelete: SetNull)
+
+  evidence Evidence[]
+  blockers Blocker[]
+
+  /// Idempotence de la génération : une seule tâche par (membre, template, période).
+  @@unique([assigneeId, templateId, periodKey])
+  @@index([assigneeId, periodKey])
+  @@index([assigneeId, status])
+  @@index([status, dueAt])
+  @@index([missionId])
+  @@index([goalId])
+  @@index([metricKey, completedAt])
+  @@map("team_tasks")
+}
+
+model Evidence {
+  id            String       @id @default(cuid())
+  taskId        String
+  type          EvidenceType
+  url           String?
+  note          String?
+  addedById     String
+  validatedById String?
+  validatedAt   DateTime?
+  createdAt     DateTime     @default(now())
+
+  task    Task   @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  addedBy Member @relation("EvidenceAuthor", fields: [addedById], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+  @@map("team_evidence")
+}
+
+// ============================================================
+// Objectifs
+// ============================================================
+
+model Goal {
+  id          String        @id @default(cuid())
+  title       String
+  description String?
+  scope       GoalScope
+  period      GoalPeriod
+  startDate   DateTime      @db.Date
+  endDate     DateTime      @db.Date
+  /// Clé KPI mesurée (ex. paying_users). Null => valeur saisie manuellement.
+  metricKey   String?
+  target      Float
+  current     Float         @default(0)
+  unit        String?
+  direction   GoalDirection @default(AT_LEAST)
+  status      GoalStatus    @default(ACTIVE)
+  /// Segment de campagne (ex. université « UNILU »).
+  segment     String?
+  role        TeamRole?
+
+  parentId    String?
+  teamId      String?
+  ownerId     String?
+  createdById String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  parent   Goal?     @relation("GoalTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children Goal[]    @relation("GoalTree")
+  team     Team?     @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  owner    Member?   @relation("GoalOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  tasks    Task[]
+  missions Mission[]
+
+  @@index([scope, period, endDate])
+  @@index([ownerId])
+  @@index([teamId])
+  @@map("team_goals")
+}
+
+// ============================================================
+// Missions
+// ============================================================
+
+model Mission {
+  id           String        @id @default(cuid())
+  title        String
+  description  String?
+  objective    String
+  status       MissionStatus @default(PLANNED)
+  startDate    DateTime?     @db.Date
+  deadline     DateTime?     @db.Date
+  metricKey    String?
+  targetValue  Float?
+  currentValue Float         @default(0)
+  result       String?
+  ownerId      String
+  goalId       String?
+  createdById  String?
+  completedAt  DateTime?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  owner      Member             @relation("MissionOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  goal       Goal?              @relation(fields: [goalId], references: [id], onDelete: SetNull)
+  members    MissionMember[]
+  tasks      Task[]
+  milestones MissionMilestone[]
+  blockers   Blocker[]
+
+  @@index([status])
+  @@index([ownerId])
+  @@map("team_missions")
+}
+
+model MissionMember {
+  missionId    String
+  memberId     String
+  /// Contribution attendue (ex. « 10 vidéos, 20 clips, 5 créateurs »).
+  contribution String?
+  addedAt      DateTime @default(now())
+
+  mission Mission @relation(fields: [missionId], references: [id], onDelete: Cascade)
+  member  Member  @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@id([missionId, memberId])
+  @@index([memberId])
+  @@map("team_mission_members")
+}
+
+model MissionMilestone {
+  id        String    @id @default(cuid())
+  missionId String
+  title     String
+  dueDate   DateTime? @db.Date
+  doneAt    DateTime?
+  sortOrder Int       @default(0)
+
+  mission Mission @relation(fields: [missionId], references: [id], onDelete: Cascade)
+
+  @@index([missionId])
+  @@map("team_mission_milestones")
+}
+
+// ============================================================
+// Blocages
+// ============================================================
+
+model Blocker {
+  id            String          @id @default(cuid())
+  title         String
+  description   String?
+  priority      BlockerPriority @default(NORMAL)
+  status        BlockerStatus   @default(OPEN)
+  deadline      DateTime?       @db.Date
+  resolution    String?
+  resolvedAt    DateTime?
+  resolvedById  String?
+  reporterId    String
+  responsibleId String?
+  missionId     String?
+  taskId        String?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  reporter    Member   @relation("BlockerReporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  responsible Member?  @relation("BlockerResponsible", fields: [responsibleId], references: [id], onDelete: SetNull)
+  mission     Mission? @relation(fields: [missionId], references: [id], onDelete: SetNull)
+  task        Task?    @relation(fields: [taskId], references: [id], onDelete: SetNull)
+
+  @@index([status, priority])
+  @@index([reporterId])
+  @@index([responsibleId])
+  @@map("team_blockers")
+}
+
+// ============================================================
+// KPI
+// ============================================================
+
+model Kpi {
+  key           String         @id
+  name          String
+  category      KpiCategory
+  unit          String?
+  aggregation   KpiAggregation @default(SUM)
+  /// true => une valeur plus basse est meilleure (ex. critical_errors).
+  lowerIsBetter Boolean        @default(false)
+  enabled       Boolean        @default(true)
+  sortOrder     Int            @default(0)
+
+  values KpiValue[]
+
+  @@map("team_kpis")
+}
+
+/// Valeur d'un KPI pour un jour (date d'organisation). Pour une agrégation SUM,
+/// chaque ligne est un incrément (ex. +12 inscriptions ce jour-là).
+model KpiValue {
+  id           String    @id @default(cuid())
+  kpiKey       String
+  date         DateTime  @db.Date
+  value        Float
+  scope        KpiScope  @default(COMPANY)
+  teamId       String?
+  memberId     String?
+  segment      String?
+  role         TeamRole?
+  source       KpiSource @default(MANUAL)
+  /// Agrégat alimenté par les compteurs de tâches :
+  /// "<kpiKey>|<date>|<memberId>" — une seule ligne par membre/KPI/jour.
+  bucketKey    String?   @unique
+  note         String?
+  recordedById String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  kpi Kpi @relation(fields: [kpiKey], references: [key], onDelete: Cascade)
+
+  @@index([kpiKey, date])
+  @@index([scope, date])
+  @@index([memberId, date])
+  @@map("team_kpi_values")
+}
+
+// ============================================================
+// Rapports & revues
+// ============================================================
+
+model DailyReport {
+  id               String   @id @default(cuid())
+  memberId         String
+  date             DateTime @db.Date
+  yesterdayResult  String?
+  todayPriority    String?
+  /// Compteurs d'activité : { newContacts, followups, calls, visits, contents, tests, other }
+  activities       Json
+  /// Résultats : { leads, meetings, payments, outputs, bugsResolved, partnerships, other }
+  results          Json
+  blocker          String?
+  tomorrowPriority String?
+  submittedAt      DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@unique([memberId, date])
+  @@index([date])
+  @@map("team_daily_reports")
+}
+
+/// scopeKey : "member:<id>" | "team:<id>" | "company".
+model WeeklyReview {
+  id          String   @id @default(cuid())
+  scopeKey    String
+  weekKey     String
+  authorId    String
+  /// [{ label, target, actual, comment, nextAction }]
+  lines       Json
+  wins        String?
+  blockers    String?
+  learning    String?
+  nextWeek    String?
+  submittedAt DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([scopeKey, weekKey])
+  @@index([weekKey])
+  @@map("team_weekly_reviews")
+}
+
+model MonthlyReview {
+  id          String   @id @default(cuid())
+  scopeKey    String
+  monthKey    String
+  authorId    String
+  /// Instantané des métriques au moment de la soumission.
+  metrics     Json
+  whatWorked  String
+  whatFailed  String
+  learned     String
+  changesNext String
+  submittedAt DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([scopeKey, monthKey])
+  @@index([monthKey])
+  @@map("team_monthly_reviews")
+}
+
+// ============================================================
+// Transverse : audit, événements produit, notifications
+// ============================================================
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  action     String
+  entityType String
+  entityId   String
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model ProductEvent {
+  id         String   @id @default(cuid())
+  name       String
+  actorId    String?
+  properties Json?
+  createdAt  DateTime @default(now())
+
+  @@index([name, createdAt])
+  @@map("product_events")
+}
+
+model Notification {
+  id          String    @id @default(cuid())
+  recipientId String
+  type        String
+  title       String
+  link        String?
+  readAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  recipient Member @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([recipientId, readAt])
+  @@map("notifications")
+}
