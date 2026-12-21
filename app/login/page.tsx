@@ -30,7 +30,9 @@ function LoginForm() {
         return;
       }
       const next = searchParams.get("next");
-      router.push(next && next.startsWith("/dashboard") ? next : "/dashboard");
+      // Retour autorisé : le tableau de bord, ou Team OS (bouton « Entrer avec mon compte ACADIA »).
+      const back = next && (next.startsWith("/dashboard") || next === "/team" || next.startsWith("/team/")) ? next : "/dashboard";
+      router.push(back);
     } finally {
       setSubmitting(false);
     }

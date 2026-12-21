@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
+import Link from "next/link";
+
 import LoginForm from "@/components/team/LoginForm";
 import { getSession } from "@/lib/team/auth";
 
@@ -33,6 +35,14 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
             {message}
           </p>
         ) : null}
+        <Link
+          href="/login?next=%2Fteam"
+          className="flex min-h-11 w-full items-center justify-center rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"
+        >
+          Entrer avec mon compte ACADIA
+        </Link>
+        <p className="mb-5 mt-2 text-center text-xs text-slate-500">Pour le propriétaire et les administrateurs de compte ACADIA.</p>
+        <p className="mb-2 text-center text-xs font-semibold uppercase tracking-wide text-slate-400">ou avec un compte Team OS</p>
         <LoginForm disabled={session.status === "not_configured"} />
       </div>
     </main>

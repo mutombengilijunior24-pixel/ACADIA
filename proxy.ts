@@ -15,7 +15,8 @@
 // Team OS (/team, /api/team) : espace séparé, avec sa propre connexion.
 // Ici on rafraîchit seulement sa session ; chaque page et chaque route
 // vérifie l'autorisation côté serveur (lib/team/auth.ts). Une session
-// ACADIA n'y donne aucun droit.
+// ACADIA n'y ouvre l'accès que pour le propriétaire ou un administrateur
+// de compte dont l'email est celui d'une personne de l'équipe.
 // ============================================================
 
 import { createServerClient } from "@supabase/ssr";

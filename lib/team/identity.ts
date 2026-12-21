@@ -1,6 +1,7 @@
 import { AuditAction, record } from "@/lib/team/audit";
 import type { Db } from "@/lib/team/db";
 import { seedConfiguration } from "@/lib/team/seedConfig";
+import type { Member } from "@/lib/generated/team/client";
 
 /**
  * Rattache une identité Supabase Auth à une personne du Team OS.
@@ -12,6 +13,7 @@ import { seedConfiguration } from "@/lib/team/seedConfig";
  * 3. Amorçage : si AUCUNE personne n'existe et que l'email vérifié correspond à
  *    TEAM_OS_BOOTSTRAP_CEO_EMAIL → création du premier CEO.
  * Sinon : aucun accès (l'inscription Supabase seule ne donne aucun droit).
+ * L'entrée par la session ACADIA est traitée à part : voir resolveAcadiaMember.
  */
 export async function resolveMember(
   db: Db,
@@ -55,32 +57,61 @@ export async function resolveMember(
   }
 
   const bootstrap = bootstrapCeoEmail?.trim().toLowerCase();
-  if (bootstrap && bootstrap === email) {
-    try {
-      const created = await db.$transaction(async (tx) => {
-        if ((await tx.member.count()) > 0) return null;
-        const member = await tx.member.create({
-          data: { email, name: email.split("@")[0], role: "CEO", authUserId: identity.authUserId },
-        });
-        await record(tx, {
-          actorId: member.id,
-          action: AuditAction.MEMBER_ADDED,
-          entityType: "Member",
-          entityId: member.id,
-          metadata: { bootstrap: true },
-        });
-        return member;
-      });
-      // Premier accès : réglages, KPI et tâches types par rôle, sans commande à lancer.
-      if (created) await seedConfiguration(db);
-      // Déjà amorcé (éventuellement par une requête concurrente de ce même compte) : on relit.
-      return created ?? (await relink());
-    } catch (error) {
-      // Amorçage concurrent : la contrainte unique a garanti un seul CEO ; on relit celui créé.
-      if ((error as { code?: string }).code === "P2002") return relink();
-      throw error;
-    }
-  }
+  if (bootstrap && bootstrap === email) return bootstrapFirstCeo(db, email, identity.authUserId, relink);
 
   return null;
+}
+
+/**
+ * Entrée par la session ACADIA, sans second mot de passe.
+ * ACADIA ne vérifie pas les adresses à l'inscription : seuls les comptes choisis par
+ * le propriétaire passent ici (lui-même, rôle « admin », ou un administrateur de compte
+ * actif ajouté dans la console). Le compte doit porter l'email d'une personne de l'équipe ;
+ * seul le propriétaire peut amorcer le premier CEO, avec l'email configuré.
+ */
+export async function resolveAcadiaMember(
+  db: Db,
+  account: { email: string; owner: boolean },
+  bootstrapCeoEmail: string | undefined = process.env.TEAM_OS_BOOTSTRAP_CEO_EMAIL,
+) {
+  const email = account.email.trim().toLowerCase();
+  const byEmail = async () => {
+    const member = await db.member.findUnique({ where: { email } });
+    return member?.active ? member : null;
+  };
+
+  const existing = await db.member.findUnique({ where: { email } });
+  if (existing) return existing.active ? existing : null;
+
+  const bootstrap = bootstrapCeoEmail?.trim().toLowerCase();
+  if (account.owner && bootstrap && bootstrap === email) return bootstrapFirstCeo(db, email, null, byEmail);
+  return null;
+}
+
+/** Création du tout premier CEO, sûre en concurrence ; installe la configuration par défaut. */
+async function bootstrapFirstCeo(db: Db, email: string, authUserId: string | null, reread: () => Promise<Member | null>) {
+  try {
+    const created = await db.$transaction(async (tx) => {
+      if ((await tx.member.count()) > 0) return null;
+      const member = await tx.member.create({
+        data: { email, name: email.split("@")[0], role: "CEO", authUserId },
+      });
+      await record(tx, {
+        actorId: member.id,
+        action: AuditAction.MEMBER_ADDED,
+        entityType: "Member",
+        entityId: member.id,
+        metadata: authUserId ? { bootstrap: true } : { bootstrap: true, via: "acadia" },
+      });
+      return member;
+    });
+    // Premier accès : réglages, KPI et tâches types par rôle, sans commande à lancer.
+    if (created) await seedConfiguration(db);
+    // Déjà amorcé (éventuellement par une requête concurrente de ce même compte) : on relit.
+    return created ?? (await reread());
+  } catch (error) {
+    // Amorçage concurrent : la contrainte unique a garanti un seul CEO ; on relit celui créé.
+    if ((error as { code?: string }).code === "P2002") return reread();
+    throw error;
+  }
 }
