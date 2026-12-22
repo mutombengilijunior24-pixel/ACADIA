@@ -9,13 +9,13 @@ import type { Member } from "@/lib/generated/team/client";
 import { isAccountAdmin } from "@/lib/server/admin/StaffService";
 import { getSessionUser } from "@/lib/supervision/apiAuth";
 import { getDb, type Db } from "@/lib/team/db";
-import { resolveAcadiaMember, resolveMember } from "@/lib/team/identity";
+import { resolveAcadiaMember, resolveMember, type AcadiaAccount, type AcadiaRefusal } from "@/lib/team/identity";
 import type { Actor } from "@/lib/team/rbac";
 
 /**
  * Session du Team OS (serveur uniquement).
  * Identité : Supabase Auth (JWT vérifié via `auth.getUser()` auprès du serveur Supabase),
- * ou session ACADIA du propriétaire / d'un administrateur de compte (voir resolveAcadiaMember).
+ * ou session ACADIA d'une personne de l'équipe, avec le même mot de passe (voir acadiaAccess).
  * Autorisation : table `team_members` d'ACADIA — jamais les métadonnées du JWT.
  */
 
@@ -58,17 +58,15 @@ export type Session =
   | ActiveSession
   | { status: "not_configured" }
   | { status: "anonymous" }
-  | { status: "not_member"; email: string };
+  | { status: "not_member"; email: string; reason?: AcadiaRefusal; via?: "acadia" | "team" };
 
-/**
- * Compte ACADIA connecté, s'il a été choisi par le propriétaire : lui-même (rôle « admin »)
- * ou un administrateur de compte actif. Les autres comptes ACADIA n'ouvrent rien ici.
- */
-async function trustedAcadiaAccount(): Promise<{ email: string; owner: boolean } | null> {
+/** Compte ACADIA connecté (session ACADIA habituelle), avec ce qu'il faut pour décider de l'accès. */
+async function acadiaAccount(): Promise<AcadiaAccount | null> {
   const user = await getSessionUser().catch(() => null);
   if (!user) return null;
-  if (user.role === "admin") return { email: user.email, owner: true };
-  return (await isAccountAdmin(user.id).catch(() => false)) ? { email: user.email, owner: false } : null;
+  const owner = user.role === "admin";
+  const staff = !owner && (await isAccountAdmin(user.id).catch(() => false));
+  return { id: user.id, email: user.email, createdAt: new Date(user.createdAt), owner, staff };
 }
 
 async function activeSession(db: Db, member: Member): Promise<Session> {
@@ -86,9 +84,9 @@ export const getSession = cache(async (): Promise<Session> => {
   const supabase = await createSupabaseServerClient();
   if (!process.env.DATABASE_URL) return { status: "not_configured" };
   const db = getDb();
-  let refused: string | undefined;
+  let refusedTeamAccount: string | undefined;
 
-  // 1. Compte Team OS (Supabase Auth), pour les personnes de l'équipe sans compte ACADIA de confiance.
+  // 1. Compte Team OS (Supabase Auth), pour les personnes de l'équipe sans compte ACADIA.
   if (supabase) {
     const {
       data: { user },
@@ -100,19 +98,19 @@ export const getSession = cache(async (): Promise<Session> => {
         emailConfirmed: Boolean(user.email_confirmed_at),
       });
       if (member) return activeSession(db, member);
-      refused = user.email;
+      refusedTeamAccount = user.email;
     }
   }
 
-  // 2. Session ACADIA du propriétaire ou d'un administrateur de compte : pas de second mot de passe.
-  const account = await trustedAcadiaAccount();
+  // 2. Session ACADIA : même compte et même mot de passe que sur ACADIA (règles : acadiaAccess).
+  const account = await acadiaAccount();
   if (account) {
-    const member = await resolveAcadiaMember(db, account);
-    if (member) return activeSession(db, member);
-    refused ??= account.email;
+    const result = await resolveAcadiaMember(db, account);
+    if ("member" in result) return activeSession(db, result.member);
+    return { status: "not_member", email: account.email, reason: result.refused, via: "acadia" };
   }
 
-  if (refused) return { status: "not_member", email: refused };
+  if (refusedTeamAccount) return { status: "not_member", email: refusedTeamAccount, via: "team" };
   return supabase ? { status: "anonymous" } : { status: "not_configured" };
 });
 

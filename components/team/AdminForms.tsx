@@ -291,14 +291,35 @@ export function MemberRow({
   teams,
   editable,
 }: {
-  member: { id: string; name: string; email: string; role: string; active: boolean; linked: boolean; teams: { id: string; name: string; isLead: boolean }[] };
+  member: {
+    id: string;
+    name: string;
+    email: string;
+    role: string;
+    active: boolean;
+    /** Entrée avec le compte ACADIA : possible, à autoriser, aucun compte à cette adresse, ou inconnu. */
+    acadia: "ok" | "needs_approval" | "none" | "unknown";
+    teamAccount: boolean;
+    teams: { id: string; name: string; isLead: boolean }[];
+  };
   roles: string[];
   teams: { id: string; name: string }[];
   editable: boolean;
 }) {
   const { run, error, pending } = useTeamAction();
   const [teamId, setTeamId] = useState("");
+  const [approving, setApproving] = useState(false);
   const url = `/api/team/admin/members/${member.id}`;
+  const access =
+    member.acadia === "ok"
+      ? "entre avec son compte ACADIA"
+      : member.acadia === "needs_approval"
+        ? "compte ACADIA créé après son ajout : à autoriser"
+        : member.teamAccount
+          ? "compte Team OS lié"
+          : member.acadia === "none"
+            ? "aucun compte ACADIA à cette adresse"
+            : "en attente de 1re connexion";
   const membership = (body: { teamId: string; isLead?: boolean; remove?: boolean }) =>
     run("/api/team/admin/memberships", "POST", { memberId: member.id, ...body });
 
@@ -308,7 +329,7 @@ export function MemberRow({
         <div className="min-w-0">
           <p className="truncate font-medium text-slate-900">{member.name}</p>
           <p className="truncate text-xs text-slate-500">
-            {member.email} · {member.linked ? "compte lié" : "en attente de 1re connexion"}
+            {member.email} · <span className={member.acadia === "ok" || member.teamAccount ? "text-emerald-700" : "text-amber-700"}>{access}</span>
           </p>
         </div>
         {editable ? (
@@ -328,6 +349,28 @@ export function MemberRow({
           <span className="text-sm text-slate-500">{ROLE_LABELS[member.role]}</span>
         )}
       </div>
+      {editable && member.active && member.acadia === "needs_approval" ? (
+        <div className="mt-2 rounded-lg bg-amber-50 p-2 text-sm text-amber-900">
+          {approving ? (
+            <span className="flex flex-wrap items-center gap-2">
+              Vérifiez d&apos;abord avec la personne qu&apos;elle a bien créé ce compte ACADIA.
+              <button type="button" className={buttonClass.primary} disabled={pending} onClick={async () => (await run(`${url}/acadia`, "POST", {})) && setApproving(false)}>
+                Oui, autoriser
+              </button>
+              <button type="button" className={buttonClass.ghost} onClick={() => setApproving(false)}>
+                Annuler
+              </button>
+            </span>
+          ) : (
+            <button type="button" className={buttonClass.secondary} onClick={() => setApproving(true)}>
+              Autoriser ce compte ACADIA
+            </button>
+          )}
+        </div>
+      ) : null}
+      {editable && member.active && member.acadia === "none" && !member.teamAccount ? (
+        <p className="mt-2 text-xs text-slate-500">Vérifiez l&apos;adresse : elle doit être exactement celle de son compte ACADIA. Sinon, créez-lui un accès dans Supabase.</p>
+      ) : null}
       <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
         {member.teams.map((team) => (
           <span key={team.id} className="inline-flex items-center gap-1 rounded-full bg-slate-100 py-1 pl-3 pr-1">

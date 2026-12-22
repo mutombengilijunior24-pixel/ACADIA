@@ -62,30 +62,60 @@ export async function resolveMember(
   return null;
 }
 
+/** Compte ACADIA connecté, tel que Team OS en a besoin pour décider. */
+export type AcadiaAccount = { id: string; email: string; createdAt: Date; owner: boolean; staff: boolean };
+export type AcadiaRefusal = "not_in_team" | "inactive" | "needs_approval";
+
+/** Lien enregistré quand le CEO ou les RH autorisent un compte ACADIA précis. */
+export const acadiaLink = (accountId: string) => `acadia:${accountId}`;
+
 /**
- * Entrée par la session ACADIA, sans second mot de passe.
- * ACADIA ne vérifie pas les adresses à l'inscription : seuls les comptes choisis par
- * le propriétaire passent ici (lui-même, rôle « admin », ou un administrateur de compte
- * actif ajouté dans la console). Le compte doit porter l'email d'une personne de l'équipe ;
+ * Un compte ACADIA ouvre-t-il la fiche de ce membre ?
+ * ACADIA ne vérifie pas les adresses à l'inscription : l'adresse seule ne suffit pas.
+ * - propriétaire (rôle « admin ») ou administrateur de compte actif : choisis par le propriétaire ;
+ * - compte qui existait déjà quand la personne a été ajoutée à l'équipe ;
+ * - compte autorisé une fois par le CEO ou les RH (lien « acadia:<id> »).
+ * Un compte créé après l'ajout pourrait être celui d'un imposteur : il attend l'autorisation.
+ */
+export function acadiaAccess(
+  member: { active: boolean; createdAt: Date; authUserId: string | null },
+  account: AcadiaAccount,
+): "ok" | AcadiaRefusal {
+  if (!member.active) return "inactive";
+  if (member.authUserId === acadiaLink(account.id)) return "ok";
+  if (account.owner || account.staff) return "ok";
+  // Un autre compte ACADIA avait été autorisé (compte supprimé puis recréé) : nouvelle autorisation.
+  if (member.authUserId?.startsWith("acadia:")) return "needs_approval";
+  return account.createdAt.getTime() < member.createdAt.getTime() ? "ok" : "needs_approval";
+}
+
+/**
+ * Entrée par la session ACADIA, avec le même mot de passe que sur ACADIA.
+ * Le compte doit porter l'email d'une personne de l'équipe (voir acadiaAccess) ;
  * seul le propriétaire peut amorcer le premier CEO, avec l'email configuré.
  */
 export async function resolveAcadiaMember(
   db: Db,
-  account: { email: string; owner: boolean },
+  account: AcadiaAccount,
   bootstrapCeoEmail: string | undefined = process.env.TEAM_OS_BOOTSTRAP_CEO_EMAIL,
-) {
+): Promise<{ member: Member } | { refused: AcadiaRefusal }> {
   const email = account.email.trim().toLowerCase();
-  const byEmail = async () => {
-    const member = await db.member.findUnique({ where: { email } });
-    return member?.active ? member : null;
-  };
-
-  const existing = await db.member.findUnique({ where: { email } });
-  if (existing) return existing.active ? existing : null;
+  const member = await db.member.findUnique({ where: { email } });
+  if (member) {
+    const access = acadiaAccess(member, account);
+    return access === "ok" ? { member } : { refused: access };
+  }
 
   const bootstrap = bootstrapCeoEmail?.trim().toLowerCase();
-  if (account.owner && bootstrap && bootstrap === email) return bootstrapFirstCeo(db, email, null, byEmail);
-  return null;
+  if (account.owner && bootstrap && bootstrap === email) {
+    const byEmail = async () => {
+      const created = await db.member.findUnique({ where: { email } });
+      return created?.active ? created : null;
+    };
+    const ceo = await bootstrapFirstCeo(db, email, null, byEmail);
+    if (ceo) return { member: ceo };
+  }
+  return { refused: "not_in_team" };
 }
 
 /** Création du tout premier CEO, sûre en concurrence ; installe la configuration par défaut. */

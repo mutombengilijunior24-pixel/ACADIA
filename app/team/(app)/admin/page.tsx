@@ -8,6 +8,8 @@ import { TeamRole } from "@/lib/generated/team/enums";
 import { requireSession } from "@/lib/team/auth";
 import { getOrgSettings } from "@/lib/team/context";
 import { getDb } from "@/lib/team/db";
+import { acadiaAccountsByEmail } from "@/lib/server/team/acadiaAccounts";
+import { acadiaAccess } from "@/lib/team/identity";
 import { canAssignRole, canConfigure, canManagePeople } from "@/lib/team/rbac";
 import { listTaskTemplates } from "@/lib/team/services/admin";
 import { listKpiDefinitions } from "@/lib/team/services/kpis";
@@ -97,14 +99,24 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
 
   async function People() {
     const [members, teams] = await Promise.all([listAllMembers(db, actor), listTeams(db)]);
+    // Qui peut entrer avec son compte ACADIA (même adresse, même mot de passe) : voir acadiaAccess.
+    const accounts = await acadiaAccountsByEmail(members.map((member) => member.email)).catch(() => null);
+    const acadiaStatus = (member: (typeof members)[number]) => {
+      if (!accounts) return "unknown" as const;
+      const account = accounts.get(member.email);
+      if (!account) return "none" as const;
+      // Un membre désactivé garde son statut affiché : la ligne est déjà grisée.
+      const access = acadiaAccess({ ...member, active: true }, account);
+      return access === "needs_approval" ? access : ("ok" as const);
+    };
     const assignable = Object.keys(TeamRole).filter((role) => canAssignRole(actor, role as TeamRole, null));
     const teamOptions = teams.map(({ id, name }) => ({ id, name }));
     return (
       <div className="space-y-6">
         <Panel title="Ajouter un membre">
           <p className="mb-3 text-sm text-slate-500">
-            La personne se connecte ensuite sur /team/login avec cet email : son compte est lié automatiquement. Son accès (e-mail et mot
-            de passe) se crée dans Supabase, rubrique Authentication → Users → Add user.
+            Mettez l&apos;adresse de son compte ACADIA : la personne entre ensuite sur /team avec « Entrer avec mon compte ACADIA », avec
+            son mot de passe ACADIA habituel. Sans compte ACADIA, son accès se crée dans Supabase (Authentication → Users → Add user).
           </p>
           <NewMemberForm teams={teamOptions} roles={assignable} />
         </Panel>
@@ -123,7 +135,8 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
                   email: member.email,
                   role: member.role,
                   active: member.active,
-                  linked: !!member.authUserId,
+                  acadia: acadiaStatus(member),
+                  teamAccount: !!member.authUserId && !member.authUserId.startsWith("acadia:"),
                   teams: member.memberships.map((membership) => ({ id: membership.team.id, name: membership.team.name, isLead: membership.isLead })),
                 }}
                 roles={assignable}

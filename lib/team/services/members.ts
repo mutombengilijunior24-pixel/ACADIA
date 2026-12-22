@@ -5,6 +5,7 @@ import { addDays, dateToDayKey, weekRange, zonedStartOfDay } from "@/lib/team/da
 import type { Db, DbClient } from "@/lib/team/db";
 import { conflict, forbidden, invalid, notFound } from "@/lib/team/errors";
 import { scorecard, type Scorecard, type ScorecardCounts } from "@/lib/team/formulas";
+import { acadiaLink } from "@/lib/team/identity";
 import {
   canAssignRole,
   canManagePeople,
@@ -312,6 +313,30 @@ export async function updateMember(db: Db, actor: Actor, memberId: string, rawIn
       metadata: input,
     });
     return updated;
+  });
+}
+
+/**
+ * Autorise le compte ACADIA d'un membre à ouvrir sa fiche, quand ce compte a été créé
+ * après son ajout à l'équipe (voir acadiaAccess). Décision humaine du CEO ou des RH.
+ */
+export async function approveAcadiaAccount(db: Db, actor: Actor, memberId: string, acadiaAccountId: string) {
+  if (!canManagePeople(actor)) throw forbidden();
+  const member = await db.member.findUnique({ where: { id: memberId } });
+  if (!member) throw notFound("Membre introuvable.");
+  if (actor.role !== "CEO" && member.role === "CEO") throw forbidden();
+  if (!member.active) throw invalid("Réactivez d'abord ce membre.");
+
+  return db.$transaction(async (tx) => {
+    await tx.member.update({ where: { id: memberId }, data: { authUserId: acadiaLink(acadiaAccountId) } });
+    await record(tx, {
+      actorId: actor.id,
+      action: AuditAction.MEMBER_UPDATED,
+      entityType: "Member",
+      entityId: memberId,
+      metadata: { acadiaAccountApproved: true },
+    });
+    return { ok: true };
   });
 }
 
